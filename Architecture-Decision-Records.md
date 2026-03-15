@@ -10,6 +10,7 @@ This page documents significant architectural decisions made during Torsten's de
 | [ADR-002](#adr-002-deferred-rupd-timing) | Deferred RUPD timing (rewards applied 1 epoch later matching Haskell) | Accepted |
 | [ADR-003](#adr-003-plutus-validationtagmismatch-tolerance) | Plutus ValidationTagMismatch tolerance | Accepted |
 | [ADR-004](#adr-004-64kb-page-size-for-sstable) | 64KB page size for SSTable | Accepted |
+| [ADR-005](#adr-005-cli-tool-mirrors-haskell-cardano-cli-interface) | CLI Tool Mirrors Haskell cardano-cli Interface | Accepted |
 
 ---
 
@@ -133,3 +134,40 @@ Use a 64KB page size for SSTables in `torsten-lsm`. This provides:
 - Slight write amplification for small entries that don't fill a page.
 - Read amplification is acceptable because Cardano's UTxO lookups are predominantly point queries (resolved by bloom filters before page reads).
 - Page size matches well with Linux's transparent huge page (THP) support on 64KB-granularity architectures.
+
+---
+
+## ADR-005: CLI Tool Mirrors Haskell cardano-cli Interface
+
+**Date:** 2026
+
+**Status:** Accepted
+
+### Context
+
+Torsten needs a CLI for key generation, transaction building, queries, and governance. We could design our own CLI interface optimized for Rust idioms, or mirror cardano-cli exactly.
+
+### Decision
+
+Mirror cardano-cli's subcommand structure, argument names, and output formats as closely as possible.
+
+### Rationale
+
+- SPO tooling ecosystem (Guild Operators CNTools, cncli, custom scripts) already targets cardano-cli.
+- Documentation and tutorials across the Cardano ecosystem reference cardano-cli commands.
+- Drop-in replacement reduces adoption friction to near zero.
+- Any deviation from the cardano-cli interface requires every downstream tool to add Torsten-specific logic.
+- The cost of mirroring is low (same subcommand dispatch, same argument names via clap).
+- Output format compatibility (JSON structure, field names) is critical for script parsing.
+
+### Trade-offs
+
+- Some cardano-cli arguments are vestigial or poorly named — we inherit those quirks.
+- Rust CLI best practices (e.g., positional args) are sacrificed for compatibility.
+- `--shelley-*` prefix convention is historical but we maintain it for compatibility.
+
+### Consequences
+
+- `torsten-cli` implements 33+ subcommands matching cardano-cli's interface.
+- Downstream SPO tools and scripts work without modification.
+- Future cardano-cli changes must be tracked and mirrored to maintain compatibility.
