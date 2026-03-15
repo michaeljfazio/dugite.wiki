@@ -1,0 +1,135 @@
+# Architecture Decision Records
+
+This page documents significant architectural decisions made during Torsten's development. Each ADR captures the context, decision, and rationale for choices that have lasting impact on the codebase.
+
+## Index
+
+| ADR | Title | Status |
+|-----|-------|--------|
+| [ADR-001](#adr-001-replace-cardano-lsm-with-torsten-lsm) | Replace cardano-lsm with torsten-lsm (custom LSM engine with WAL) | Accepted |
+| [ADR-002](#adr-002-deferred-rupd-timing) | Deferred RUPD timing (rewards applied 1 epoch later matching Haskell) | Accepted |
+| [ADR-003](#adr-003-plutus-validationtagmismatch-tolerance) | Plutus ValidationTagMismatch tolerance | Accepted |
+| [ADR-004](#adr-004-64kb-page-size-for-sstable) | 64KB page size for SSTable | Accepted |
+
+---
+
+## ADR-001: Replace cardano-lsm with torsten-lsm
+
+**Date:** 2025
+
+**Status:** Accepted
+
+### Context
+
+The on-disk UTxO store originally used `cardano-lsm`, an external LSM-tree library. As the project matured, several limitations became apparent:
+
+- No write-ahead log (WAL), making crash recovery unreliable. A crash during compaction or flush could leave the store in an inconsistent state.
+- Limited control over compaction strategy and I/O scheduling for Cardano's specific access patterns (heavy point lookups during tx validation, large batch inserts during block application).
+- Difficulty tuning bloom filter sizing and cache behavior for Cardano's UTxO distribution.
+
+### Decision
+
+Replace `cardano-lsm` with `torsten-lsm`, a custom LSM-tree engine built specifically for Torsten. The new engine includes:
+
+- **Write-Ahead Log (WAL)** for crash-safe writes. All mutations are journaled before being applied to the memtable.
+- **Tiered compaction** tuned for Cardano workloads (write-heavy during sync, read-heavy at tip).
+- **Bloom filters** sized for the expected UTxO set cardinality (~15M entries on mainnet).
+- **Memory-mapped SSTable reads** for efficient point lookups without extra copies.
+- Optional **io_uring** support on Linux for async I/O.
+
+### Consequences
+
+- Full control over the storage engine, enabling Cardano-specific optimizations.
+- WAL adds write amplification but provides crash safety guarantees.
+- The `torsten-lsm` crate is maintained in-tree, increasing maintenance burden but eliminating external dependency risk.
+
+---
+
+## ADR-002: Deferred RUPD Timing
+
+**Date:** 2025
+
+**Status:** Accepted
+
+### Context
+
+Cardano's reward update (RUPD) mechanism in the Haskell node applies reward calculations with a 1-epoch delay. Specifically, rewards computed at the epoch boundary for epoch `e` are not available for withdrawal until epoch `e+1`. This is the "mark/set/go" snapshot model:
+
+- **Mark**: snapshot taken at the current epoch boundary
+- **Set**: the previous epoch's mark becomes the set
+- **Go**: the set from the prior round — this is what's used for reward distribution
+
+An initial implementation attempted to apply rewards immediately at the epoch boundary, which caused divergence from the Haskell ledger state.
+
+### Decision
+
+Match the Haskell node's deferred RUPD timing exactly. Rewards are computed using the "go" snapshot (two boundaries old) and applied one epoch after calculation. This ensures:
+
+- Identical reward distribution amounts and timing vs. cardano-node.
+- Identical stake snapshots used for leader election.
+- No divergence in UTxO set state after epoch transitions.
+
+### Consequences
+
+- Reward availability is delayed by 1 epoch, matching user expectations from the Haskell node.
+- The ledger must maintain three snapshots simultaneously (mark, set, go), increasing memory usage.
+- Epoch transition logic is more complex but provably matches the Haskell reference.
+
+---
+
+## ADR-003: Plutus ValidationTagMismatch Tolerance
+
+**Date:** 2025
+
+**Status:** Accepted
+
+### Context
+
+During mainnet/testnet sync, a small number of blocks contain transactions where Torsten's Plutus script evaluation produces marginally different ExUnit budgets compared to the Haskell node. The differences are on the order of ~0.04% CPU for complex PlutusV2 scripts, caused by minor divergence in the `uplc` evaluator (v1.1.21).
+
+These transactions were accepted by the Haskell node and are part of the immutable chain. Rejecting them would halt sync.
+
+### Decision
+
+Introduce a `ValidationTagMismatch` tolerance mode for blocks that are already part of the accepted chain (i.e., during sync, not for new block validation). When a block's `is_valid` tag indicates the transaction was accepted by consensus, Torsten trusts the on-chain consensus decision for marginal budget differences rather than rejecting the block.
+
+Key constraints:
+
+- Tolerance applies **only** during chain sync of historical blocks, not for mempool validation or block production.
+- The mismatch is logged at WARN level for monitoring.
+- The UTxO output CBOR is re-encoded when missing to ensure consistent `ScriptDataHash` computation.
+
+### Consequences
+
+- Torsten can sync the full chain without stalling on marginal evaluator differences.
+- New transactions submitted to the mempool are still validated strictly.
+- The root cause (uplc evaluator divergence) remains tracked for eventual resolution.
+
+---
+
+## ADR-004: 64KB Page Size for SSTable
+
+**Date:** 2025
+
+**Status:** Accepted
+
+### Context
+
+Cardano transactions can include inline datums up to 16KB (per the max-tx-size protocol parameter). The UTxO store serializes full transaction outputs including their datums. The SSTable page size must be large enough to hold individual entries without splitting.
+
+Standard LSM-tree implementations often use 4KB or 8KB pages, which would require multi-page entries for large Cardano UTxOs — adding complexity and degrading read performance.
+
+### Decision
+
+Use a 64KB page size for SSTables in `torsten-lsm`. This provides:
+
+- **Headroom** for the largest possible UTxO entries (16KB datum + address + value + script ref overhead fits comfortably).
+- **Efficient sequential I/O** — larger pages align well with modern SSD characteristics and OS readahead.
+- **Simpler implementation** — every entry fits in a single page, avoiding cross-page entry handling.
+
+### Consequences
+
+- Higher memory usage per cached page (64KB vs. typical 4KB).
+- Slight write amplification for small entries that don't fill a page.
+- Read amplification is acceptable because Cardano's UTxO lookups are predominantly point queries (resolved by bloom filters before page reads).
+- Page size matches well with Linux's transparent huge page (THP) support on 64KB-granularity architectures.
