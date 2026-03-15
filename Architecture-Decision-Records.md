@@ -12,6 +12,8 @@ This page documents significant architectural decisions made during Torsten's de
 | [ADR-004](#adr-004-64kb-page-size-for-sstable) | 64KB page size for SSTable | Accepted |
 | [ADR-005](#adr-005-cli-tool-mirrors-haskell-cardano-cli-interface) | CLI Tool Mirrors Haskell cardano-cli Interface | Accepted |
 | [ADR-006](#adr-006-configurable-storage-profiles-based-on-system-resource-breakpoints) | Configurable Storage Profiles Based on System Resource Breakpoints | Accepted |
+| [ADR-007](#adr-007-prometheus-healthstatus-endpoint-for-operational-monitoring) | Prometheus Health/Status Endpoint for Operational Monitoring | Accepted |
+| [ADR-008](#adr-008-terminal-ui-monitoring-tool-torsten-tui) | Terminal UI Monitoring Tool (torsten-tui) | Accepted |
 
 ---
 
@@ -225,3 +227,87 @@ Ship predefined storage profiles (`--storage-profile`) mapped to common hardware
 - Sensible defaults eliminate the need for manual LSM tuning in the common case.
 - Individual parameter overrides remain available for operators who need fine-grained control.
 - Implemented in torsten-node via `--storage-profile` CLI flag with 4 tiers.
+
+---
+
+## ADR-007: Prometheus Health/Status Endpoint for Operational Monitoring
+
+**Date:** 2026
+
+**Status:** Accepted
+
+### Context
+
+SPOs need to monitor node health for alerting (PagerDuty, Grafana, Nagios). Cardano-node exposes Prometheus metrics on a configurable port. We need the same for operational parity.
+
+### Decision
+
+Expose a Prometheus-compatible metrics endpoint on port 12798 (configurable via `--metrics-port`) serving 28+ metrics covering blocks, sync progress, UTxOs, peers, mempool, governance, resources, and timing.
+
+### Rationale
+
+- Prometheus is the de facto standard for infrastructure monitoring in the SPO community.
+- Existing Grafana dashboards for cardano-node can be adapted with minimal changes.
+- The `/metrics` endpoint doubles as a health check (HTTP 200 = node is responsive).
+- Metric names use `torsten_` prefix to avoid collision with cardano-node metrics when running both.
+- Tip age metric (`torsten_tip_age_seconds`) is the primary health signal: >120s suggests the node is falling behind.
+
+### Metrics Categories
+
+- **Chain position:** slot number, block number, epoch number
+- **Sync progress:** sync progress percentage
+- **UTxO/delegation:** UTxO count, delegation count
+- **Peer connectivity:** hot, warm, and cold peer counts
+- **Mempool state:** transaction count, mempool bytes
+- **Governance:** treasury lovelace, DRep count, proposal count, pool count
+- **Resource usage:** memory, disk
+- **Transaction processing:** transactions received, validated, rejected
+- **Timing:** tip age, chainsync idle duration, uptime
+
+### Consequences
+
+- SPOs can plug Torsten into existing Prometheus/Grafana monitoring infrastructure with minimal effort.
+- The `torsten_` prefix means Torsten and cardano-node can run side-by-side without metric name conflicts.
+- 28+ metrics are served on port 12798 by default.
+
+---
+
+## ADR-008: Terminal UI Monitoring Tool (torsten-tui)
+
+**Date:** 2026
+
+**Status:** Accepted
+
+### Context
+
+While Prometheus+Grafana is the standard for production monitoring, many SPOs want a quick at-a-glance view of node status without setting up external infrastructure. SSH into a server and seeing the node's health immediately is valuable during bootstrap, debugging, and routine checks.
+
+### Decision
+
+Ship a standalone `torsten-tui` binary that renders a real-time dashboard in the terminal by polling the node's Prometheus endpoint.
+
+### Rationale
+
+- Zero infrastructure overhead -- no Grafana, no Prometheus server, no browser needed.
+- Works over SSH sessions including low-bandwidth connections.
+- Immediate feedback during Mithril import and initial sync (progress bar, block rate).
+- Color-coded health indicators (green/yellow/red) for sync status, tip age, memory.
+- Block rate sparkline shows sync performance trend at a glance.
+- Keyboard-driven navigation (vim-style j/k, Tab, q) suits terminal operators.
+- Read-only -- never modifies node state, safe to run on block producers.
+
+### Architecture
+
+Polls `http://localhost:12798/metrics` every 2 seconds. Parses Prometheus text exposition format. Renders 4-panel layout via ratatui: Chain Status, Peers, Performance, Governance. Optional N2C socket connection for richer queries (future).
+
+### Trade-offs
+
+- Adds ~1500 lines and 2 dependencies (ratatui, crossterm) to the workspace.
+- Terminal rendering may not work well in all terminal emulators (mitigated by crossterm's broad compatibility).
+- Polling-based rather than push-based (acceptable for 2s refresh rate).
+
+### Consequences
+
+- SPOs can monitor node health instantly over SSH without any external tooling.
+- Implemented as `crates/torsten-tui/` with 12 tests.
+- Minimal dependency footprint (ratatui + crossterm).
