@@ -11,6 +11,7 @@ This page documents significant architectural decisions made during Torsten's de
 | [ADR-003](#adr-003-plutus-validationtagmismatch-tolerance) | Plutus ValidationTagMismatch tolerance | Accepted |
 | [ADR-004](#adr-004-64kb-page-size-for-sstable) | 64KB page size for SSTable | Accepted |
 | [ADR-005](#adr-005-cli-tool-mirrors-haskell-cardano-cli-interface) | CLI Tool Mirrors Haskell cardano-cli Interface | Accepted |
+| [ADR-006](#adr-006-configurable-storage-profiles-based-on-system-resource-breakpoints) | Configurable Storage Profiles Based on System Resource Breakpoints | Accepted |
 
 ---
 
@@ -171,3 +172,56 @@ Mirror cardano-cli's subcommand structure, argument names, and output formats as
 - `torsten-cli` implements 33+ subcommands matching cardano-cli's interface.
 - Downstream SPO tools and scripts work without modification.
 - Future cardano-cli changes must be tracked and mirrored to maintain compatibility.
+
+---
+
+## ADR-006: Configurable Storage Profiles Based on System Resource Breakpoints
+
+**Date:** 2026
+
+**Status:** Accepted
+
+### Context
+
+Torsten's LSM-tree UTxO store (torsten-lsm) has three primary tuning knobs that dramatically affect memory usage and performance: memtable size, block cache size, and bloom filter bits per key. SPOs run nodes on diverse hardware — from 4GB VPS instances to 32GB+ dedicated servers. Requiring manual tuning of these parameters creates a steep operational barrier.
+
+### Decision
+
+Ship predefined storage profiles (`--storage-profile`) mapped to common hardware tiers, with individual parameter overrides available.
+
+**Profiles:**
+
+| Profile | Target System | Memtable | Block Cache | Approx. RSS | Recommended Use |
+|---------|--------------|----------|-------------|-------------|-----------------|
+| `ultra-memory` | 32GB+ | 2GB | 24GB | ~27GB | Maximum performance, block producers |
+| `high-memory` | 16GB (DEFAULT) | 1GB | 12GB | ~14GB | Balanced performance/cost |
+| `low-memory` | 8GB | 512MB | 5GB | ~6.5GB | Relay nodes on modest hardware |
+| `minimal` | 4GB | 256MB | 2GB | ~3GB | Minimum viable, testnets |
+
+### Rationale
+
+- Common SPO hardware tiers cluster around 4GB, 8GB, 16GB, 32GB RAM breakpoints.
+- LSM write amplification is directly proportional to memtable size (larger = fewer flushes = less I/O).
+- Block cache hit rate determines read performance for UTxO lookups during tx validation.
+- Bloom filter false positive rate (1% at 10 bits/key) is constant across all profiles.
+- Individual overrides (`--utxo-memtable-size-mb`, `--utxo-block-cache-size-mb`) allow fine-tuning without leaving the profile system.
+- Default profile (high-memory) targets the most common SPO VPS configuration (16GB).
+
+### Trade-offs
+
+- Profiles are an abstraction that may not perfectly match all hardware configurations.
+- Default profile assumes 16GB total RAM — too aggressive for 8GB systems, wastes potential on 32GB+.
+- Profile names imply system requirements that may mislead (e.g., "low-memory" still needs 8GB total).
+
+### Alternatives Considered
+
+- **Auto-detection based on available system memory** — rejected because available != allocatable (other processes, OS cache).
+- **Single default with manual tuning only** — rejected because most SPOs copy config files without tuning.
+- **Dynamic memory management (grow/shrink cache at runtime)** — deferred to future work.
+
+### Consequences
+
+- SPOs select a profile matching their hardware tier via a single CLI flag.
+- Sensible defaults eliminate the need for manual LSM tuning in the common case.
+- Individual parameter overrides remain available for operators who need fine-grained control.
+- Implemented in torsten-node via `--storage-profile` CLI flag with 4 tiers.
