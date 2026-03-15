@@ -4,41 +4,51 @@ Current known issues in Torsten, with status and workarounds where available.
 
 ## Active Issues
 
-### Byron EBB Handling Broken (Mainnet)
+### uplc Plutus CPU Budget Divergence (#80)
 
-**Severity:** High
-**Affects:** Mainnet sync
-**Status:** Fix in progress
+**Severity:** Medium
+**Affects:** Complex PlutusV2 scripts near budget limits on preview/mainnet
+**Status:** Investigating upstream fix ([aiken-lang/aiken#b1b92f5](https://github.com/aiken-lang/aiken/commit/b1b92f5dd140f2014057b4ca0fe80b9d9829c1e7))
 
-Mainnet sync stalls at Byron epoch boundaries due to incorrect handling of Byron Epoch Boundary Blocks (EBBs). EBBs are a legacy artifact of the Byron era that do not exist on newer testnets (preview, preprod) but are present on mainnet.
+The `uplc` evaluator produces CPU budget results that diverge from the Haskell Plutus evaluator for certain complex PlutusV2 scripts (Liqwid Oracle, Agora-pro). Overages range from 1,434 to 568,594 CPU steps.
 
-**Workaround:** Use preview or preprod testnet for development and testing. Mainnet sync from genesis is blocked until this is resolved. Mithril snapshot import can bypass the Byron era for mainnet.
+**Mitigation:** Torsten trusts the on-chain consensus for marginal budget differences during chain sync. Strict evaluation is enforced for mempool admission and block production.
 
----
-
-### uplc v1.1.21 Marginal CPU Budget Divergence
-
-**Severity:** Low
-**Affects:** A small number of historical transactions with complex PlutusV2 scripts
-**Status:** Mitigated with tolerance
-
-The `uplc` evaluator (v1.1.21) produces CPU budget results that diverge by approximately 0.04% from the Haskell Plutus evaluator for certain complex PlutusV2 scripts. This causes `ValidationTagMismatch` errors during chain sync for a handful of historical blocks.
-
-**Mitigation:** Torsten applies a tolerance mode during chain sync that trusts the on-chain consensus decision for marginal budget differences. This tolerance does **not** apply to mempool validation or block production, where strict evaluation is enforced. See [ADR-003](Architecture-Decision-Records#adr-003-plutus-validationtagmismatch-tolerance) for the full rationale.
-
-**Root cause:** Minor differences in integer arithmetic and CEK machine step counting between the Rust `uplc` crate and the Haskell `plutus-core` reference implementation.
+**Upstream:** Aiken commit b1b92f5 fixes `Data::integer` conversion for large negative bigints — may resolve the divergence. Torsten now depends on uplc from git main (includes this fix). Monitoring for confirmation.
 
 ---
 
-### Dependabot: 1 Low-Severity Vulnerability
+### Mainnet Byron→Shelley Transition Not Yet Validated
+
+**Severity:** Medium
+**Affects:** Full mainnet sync
+**Status:** Testing in progress
+
+The Byron→Shelley hard fork at mainnet epoch 208 (slot 4,492,800) has not yet been validated. Byron-era sync works correctly (115K blocks, 5 epoch boundaries confirmed), but the era transition itself is untested.
+
+**Workaround:** Use Mithril snapshot import for mainnet (skips Byron era entirely).
+
+---
+
+### Dependabot: 2 Low-Severity Vulnerabilities
 
 **Severity:** Low
 **Status:** Tracked
 
-There is 1 low-severity dependency vulnerability flagged by Dependabot. It does not affect runtime security of the node.
+Two low-severity dependency vulnerabilities flagged by Dependabot. They do not affect runtime security.
 
 ---
 
 ## Resolved Issues
 
-_No resolved issues documented yet. Issues will be moved here as they are fixed._
+### Byron EBB Handling (Fixed in v0.2.0-alpha)
+
+Byron Epoch Boundary Blocks were silently discarded by ChainSync, causing mainnet sync to stall at every Byron epoch boundary. Fixed with three-layer approach: network EBB hash extraction, ledger EBB-aware tip advancement, node sync loop EBB bridging. Validated on mainnet: 115K blocks, 5 epoch transitions, 0 errors.
+
+### PageOverflow for Large UTxO Values (Fixed in v0.2.0-alpha)
+
+SSTable page format could not handle entries >4088 bytes, silently dropping Cardano UTxOs with large inline datums (~13KB). Fixed with u32 data_end, jumbo pages, and 64KB default page size.
+
+### Stale Peer Detection on Mainnet (Fixed in v0.2.0-alpha)
+
+`current_wall_clock_slot()` didn't account for Byron era 20-second slots, causing all mainnet peers to be rejected as stale. Fixed by computing Byron duration separately.
