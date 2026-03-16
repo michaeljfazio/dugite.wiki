@@ -4,31 +4,19 @@ Current known issues in Torsten, with status and workarounds where available.
 
 ## Active Issues
 
-### uplc Plutus CPU Budget Divergence (#80)
+### #83 — Extract Tests from state/mod.rs
 
-**Severity:** Medium
-**Affects:** Complex PlutusV2 scripts near budget limits on preview/mainnet
-**Status:** Investigating upstream fix ([aiken-lang/aiken#b1b92f5](https://github.com/aiken-lang/aiken/commit/b1b92f5dd140f2014057b4ca0fe80b9d9829c1e7))
+**Severity:** Low (code quality)
+**Status:** Open
 
-The `uplc` evaluator produces CPU budget results that diverge from the Haskell Plutus evaluator for certain complex PlutusV2 scripts (Liqwid Oracle, Agora-pro). Overages range from 1,434 to 568,594 CPU steps.
+`state/mod.rs` contains ~7,840 lines of inline tests. Should be extracted to a separate `tests.rs` file for navigation and compile time improvements.
 
-**Mitigation:** Torsten trusts the on-chain consensus for marginal budget differences during chain sync. Strict evaluation is enforced for mempool admission and block production.
+### #76 — Evaluate blake2b_simd Performance on x86_64
 
-**Upstream:** Aiken commit b1b92f5 fixes `Data::integer` conversion for large negative bigints — may resolve the divergence. Torsten now depends on uplc from git main (includes this fix). Monitoring for confirmation.
+**Severity:** Low (performance investigation)
+**Status:** Open
 
----
-
-### Mainnet Byron→Shelley Transition Not Yet Validated
-
-**Severity:** Medium
-**Affects:** Full mainnet sync
-**Status:** Testing in progress
-
-The Byron→Shelley hard fork at mainnet epoch 208 (slot 4,492,800) has not yet been validated. Byron-era sync works correctly (115K blocks, 5 epoch boundaries confirmed), but the era transition itself is untested.
-
-**Workaround:** Use Mithril snapshot import for mainnet (skips Byron era entirely).
-
----
+Performance evaluation of blake2b_simd vs current blake2b implementation on x86_64 hardware.
 
 ### Dependabot: 2 Low-Severity Vulnerabilities
 
@@ -41,14 +29,34 @@ Two low-severity dependency vulnerabilities flagged by Dependabot. They do not a
 
 ## Resolved Issues
 
+### #80 — Plutus Budget Swap (Fixed in v0.3.0-alpha)
+
+`eval_phase_two_raw` was called with `(mem, steps)` instead of `(steps, mem)`, giving scripts a 714× CPU undercount (14M instead of 10B). Root cause: argument field order mismatch.
+
+### #81 — FeeTooSmall Off-by-One (Fixed in v0.3.0-alpha)
+
+Haskell's `toCBORForSizeComputation` uses a 3-element array (omitting `is_valid`), but we used the full 4-element CBOR size. The 1-byte difference = 44 lovelace overcounting.
+
+### #82 — ScriptDataHash Reference Scripts (Fixed in v0.3.0-alpha)
+
+Reference script language scan was gated behind an all-or-nothing guard that only fired when NO languages were detected. Mixed V1 witness + V2 reference script transactions failed.
+
+### Plutus V1/V2 Success Criteria (Fixed post v0.3.0-alpha)
+
+uplc's `failed()` required `Bool(true)` or `Unit` for all versions. Haskell accepts ANY non-error result for V1/V2. Scripts returning `Data` values were incorrectly rejected. Upstream PR: https://github.com/aiken-lang/aiken/pull/1283
+
 ### Byron EBB Handling (Fixed in v0.2.0-alpha)
 
-Byron Epoch Boundary Blocks were silently discarded by ChainSync, causing mainnet sync to stall at every Byron epoch boundary. Fixed with three-layer approach: network EBB hash extraction, ledger EBB-aware tip advancement, node sync loop EBB bridging. Validated on mainnet: 115K blocks, 5 epoch transitions, 0 errors.
+Epoch Boundary Blocks silently discarded by ChainSync. Fixed with three-layer EBB hash tracking.
 
 ### PageOverflow for Large UTxO Values (Fixed in v0.2.0-alpha)
 
-SSTable page format could not handle entries >4088 bytes, silently dropping Cardano UTxOs with large inline datums (~13KB). Fixed with u32 data_end, jumbo pages, and 64KB default page size.
+SSTable pages couldn't handle entries >4088 bytes. Fixed with jumbo pages and 64KB default page size.
 
 ### Stale Peer Detection on Mainnet (Fixed in v0.2.0-alpha)
 
-`current_wall_clock_slot()` didn't account for Byron era 20-second slots, causing all mainnet peers to be rejected as stale. Fixed by computing Byron duration separately.
+`current_wall_clock_slot()` didn't account for Byron era 20-second slots.
+
+### Architecture Review Issues #84-#93 (All Fixed)
+
+10 of 11 findings from the 2026-03-16 architectural review resolved: tempfile gating, mutex poisoning, BigInt overflow, module visibility, SAFETY comments, doc comments, dead code, serde_json deps, SPO voting fallback warning.

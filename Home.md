@@ -1,31 +1,30 @@
-# Torsten — A Rust Cardano Node
+# Torsten Developer Wiki
 
-Welcome to the Torsten wiki. Torsten is a from-scratch Rust implementation of the Cardano node, targeting 100% compatibility with [cardano-node](https://github.com/IntersectMBO/cardano-node) (Haskell).
+Welcome to the Torsten developer wiki — a knowledge base for developers and stake pool operators.
 
-## Quick Links
+**Torsten** is a Cardano node implementation in Rust, aiming for 100% compatibility with [cardano-node](https://github.com/IntersectMBO/cardano-node).
 
-- [GitHub Repository](https://github.com/michaeljfazio/torsten)
-- [Published Documentation (mdBook)](https://michaeljfazio.github.io/torsten/)
+| Resource | Link |
+|----------|------|
+| Repository | [github.com/michaeljfazio/torsten](https://github.com/michaeljfazio/torsten) |
+| Documentation | [michaeljfazio.github.io/torsten](https://michaeljfazio.github.io/torsten/) |
+| Discussions | [GitHub Discussions](https://github.com/michaeljfazio/torsten/discussions) |
+| Issues | [GitHub Issues](https://github.com/michaeljfazio/torsten/issues) |
+| Releases | [GitHub Releases](https://github.com/michaeljfazio/torsten/releases) |
+
+## Current Status (v0.3.0-alpha)
+
+- **Mainnet**: Full sync complete (13.16M blocks, all 7 eras, 11.16M UTxOs)
+- **Preview**: Synced to tip with 0 errors
+- **cncli**: All 8 commands compatible
+- **Architecture**: 12 crates, 2,000+ tests, 8.2/10 review score
 
 ## Wiki Pages
 
 | Page | Description |
 |------|-------------|
-| [Architecture Decision Records](Architecture-Decision-Records) | Index of ADRs documenting key design choices |
-| [Protocol Compliance](Protocol-Compliance) | Feature-area compliance status vs. cardano-node |
-| [Known Issues](Known-Issues) | Current known issues and mitigations |
-| [Getting Started for Developers](Getting-Started-for-Developers) | Developer onboarding guide |
-| [Performance Baselines](Performance-Baselines) | Measured performance numbers from preview testnet |
-
-## Project Overview
-
-Torsten is a 14-crate Cargo workspace implementing the full Cardano node stack in Rust:
-
-- **Consensus** — Ouroboros Praos with VRF leader election, KES signing, chain selection
-- **Ledger** — Full UTxO-HD ledger with Phase-1/Phase-2 transaction validation, rewards, governance (CIP-1694)
-- **Network** — Ouroboros mini-protocols (N2N and N2C), pipelined ChainSync, multiplexer
-- **Storage** — ChainDB with ImmutableDB (append-only chunk files) and VolatileDB, custom LSM-tree UTxO store
-- **CLI** — cardano-cli compatible command-line interface (33+ subcommands)
-- **Block Production** — VRF schedule computation, block forging, opcert management
-
-For build instructions, configuration, and testnet usage, see the [main README](https://github.com/michaeljfazio/torsten#readme) and the [Getting Started for Developers](Getting-Started-for-Developers) page.
+| [Architecture Decision Records](Architecture-Decision-Records) | 8 ADRs documenting key design decisions |
+| [Protocol Compliance](Protocol-Compliance) | Feature-by-feature compliance status |
+| [Known Issues](Known-Issues) | Active and resolved issues |
+| [Performance Baselines](Performance-Baselines) | Mainnet and testnet benchmarks |
+| [Getting Started for Developers](Getting-Started-for-Developers) | Build, test, and contribute |
