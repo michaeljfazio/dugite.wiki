@@ -113,7 +113,7 @@ Prometheus metrics are available at `http://localhost:12798/metrics`.
 
 ## Development Workflow
 
-Torsten follows the "Ralph Loop" development methodology:
+Claude Code agents working on Torsten follow an autonomous development loop (assess → implement → test → verify → commit → repeat) when making changes.
 
 1. **Assess** — Evaluate current state, identify highest-impact gaps
 2. **Implement** — Build the next feature or fix
