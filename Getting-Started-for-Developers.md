@@ -113,14 +113,14 @@ Prometheus metrics are available at `http://localhost:12798/metrics`.
 
 ## Development Workflow
 
-Claude Code agents working on Torsten follow an autonomous development loop (assess → implement → test → verify → commit → repeat) when making changes.
+Torsten follows an iterative development approach:
 
-1. **Assess** — Evaluate current state, identify highest-impact gaps
-2. **Implement** — Build the next feature or fix
-3. **Test** — Run `cargo test --all`, ensure zero failures
-4. **Verify** — Run clippy and fmt checks
-5. **Commit** — Commit and push with a descriptive message
-6. **Repeat**
+1. **Assess** — Evaluate the current state of the codebase and identify the highest-impact gap or bug to address next
+2. **Implement** — Build the next feature or fix, keeping changes focused and reviewable
+3. **Test** — Run `cargo test --all` and ensure zero failures before moving on
+4. **Verify** — Run clippy and fmt checks; all code must be warning-free and formatted
+5. **Commit** — Commit with a descriptive message and push to the remote branch
+6. **Repeat** — Move on to the next highest-priority item
 
 ### Hard Rules
 
