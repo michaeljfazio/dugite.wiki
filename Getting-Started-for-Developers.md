@@ -64,11 +64,13 @@ The project is a 14-crate Cargo workspace under `crates/`:
 | `torsten-network` | Ouroboros mini-protocols (N2N/N2C), multiplexer, pipelined ChainSync client |
 | `torsten-consensus` | Ouroboros Praos, chain selection, epoch transitions, VRF leader check |
 | `torsten-ledger` | UTxO set (UTxO-HD), transaction validation (Phase-1/Phase-2), ledger state, certificates, rewards, governance |
-| `torsten-mempool` | Thread-safe transaction mempool |
+| `torsten-mempool` | Thread-safe transaction mempool with input-conflict checking and TTL sweep |
 | `torsten-storage` | ChainDB = ImmutableDB (append-only chunk files) + VolatileDB (in-memory HashMap) |
 | `torsten-lsm` | Custom LSM-tree storage engine with WAL for the on-disk UTxO store |
 | `torsten-node` | Main node binary: config, topology, pipelined sync, Mithril import, block forging |
-| `torsten-cli` | cardano-cli compatible CLI (33+ subcommands) |
+| `torsten-cli` | cardano-cli compatible CLI (38+ subcommands) |
+| `torsten-monitor` | Terminal monitoring dashboard (ratatui-based, polls Prometheus endpoint) |
+| `torsten-config` | Interactive TUI configuration editor (3,981 LOC): tree navigation, inline editing, type validation, search/filter, diff view, init/validate/get/set subcommands |
 | `torsten-integration-tests` | Integration test suite |
 | `tests/conformance` | Protocol conformance tests |
 | `tests/golden` | Golden test suite |

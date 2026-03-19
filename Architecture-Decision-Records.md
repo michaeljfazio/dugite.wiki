@@ -13,7 +13,10 @@ This page documents significant architectural decisions made during Torsten's de
 | [ADR-005](#adr-005-cli-tool-mirrors-haskell-cardano-cli-interface) | CLI Tool Mirrors Haskell cardano-cli Interface | Accepted |
 | [ADR-006](#adr-006-configurable-storage-profiles-based-on-system-resource-breakpoints) | Configurable Storage Profiles Based on System Resource Breakpoints | Accepted |
 | [ADR-007](#adr-007-prometheus-healthstatus-endpoint-for-operational-monitoring) | Prometheus Health/Status Endpoint for Operational Monitoring | Accepted |
-| [ADR-008](#adr-008-terminal-ui-monitoring-tool-torsten-tui) | Terminal UI Monitoring Tool (torsten-tui) | Accepted |
+| [ADR-008](#adr-008-terminal-monitoring-dashboard-torsten-monitor) | Terminal Monitoring Dashboard (torsten-monitor) | Accepted |
+| [ADR-009](#adr-009-interactive-tui-configuration-editor-torsten-config) | Interactive TUI Configuration Editor (torsten-config) | Accepted |
+| [ADR-010](#adr-010-full-duplex-n2n-connections-with-txsubmission2-responder) | Full-Duplex N2N Connections with TxSubmission2 Responder | Accepted |
+| [ADR-011](#adr-011-mempool-input-conflict-checking-and-ttl-sweep) | Mempool Input-Conflict Checking and TTL Sweep | Accepted |
 
 ---
 
@@ -272,7 +275,7 @@ Expose a Prometheus-compatible metrics endpoint on port 12798 (configurable via 
 
 ---
 
-## ADR-008: Terminal UI Monitoring Tool (torsten-tui)
+## ADR-008: Terminal Monitoring Dashboard (torsten-monitor)
 
 **Date:** 2026
 
@@ -284,30 +287,130 @@ While Prometheus+Grafana is the standard for production monitoring, many SPOs wa
 
 ### Decision
 
-Ship a standalone `torsten-tui` binary that renders a real-time dashboard in the terminal by polling the node's Prometheus endpoint.
+Ship a standalone `torsten-monitor` binary that renders a real-time dashboard in the terminal by polling the node's Prometheus endpoint. The crate was originally named `torsten-tui` and was renamed to `torsten-monitor` to better reflect its purpose and to distinguish it from `torsten-config`, which is also TUI-based.
 
 ### Rationale
 
-- Zero infrastructure overhead -- no Grafana, no Prometheus server, no browser needed.
+- Zero infrastructure overhead — no Grafana, no Prometheus server, no browser needed.
 - Works over SSH sessions including low-bandwidth connections.
 - Immediate feedback during Mithril import and initial sync (progress bar, block rate).
 - Color-coded health indicators (green/yellow/red) for sync status, tip age, memory.
 - Block rate sparkline shows sync performance trend at a glance.
 - Keyboard-driven navigation (vim-style j/k, Tab, q) suits terminal operators.
-- Read-only -- never modifies node state, safe to run on block producers.
+- Read-only — never modifies node state, safe to run on block producers.
+- Peer panel shows out/in/total connection counts, replacing the earlier misleading Uni/Bi/Duplex labels that were corrected to accurately reflect N2N connection directionality.
 
 ### Architecture
 
-Polls `http://localhost:12798/metrics` every 2 seconds. Parses Prometheus text exposition format. Renders 4-panel layout via ratatui: Chain Status, Peers, Performance, Governance. Optional N2C socket connection for richer queries (future).
+Polls `http://localhost:12798/metrics` every 2 seconds (configurable). Parses Prometheus text exposition format. Renders 4-panel layout via ratatui: Chain Status, Peers, Performance, Governance.
 
 ### Trade-offs
 
-- Adds ~1500 lines and 2 dependencies (ratatui, crossterm) to the workspace.
-- Terminal rendering may not work well in all terminal emulators (mitigated by crossterm's broad compatibility).
 - Polling-based rather than push-based (acceptable for 2s refresh rate).
+- Terminal rendering may not work well in all terminal emulators (mitigated by crossterm's broad compatibility).
 
 ### Consequences
 
 - SPOs can monitor node health instantly over SSH without any external tooling.
-- Implemented as `crates/torsten-tui/` with 12 tests.
+- Implemented as `crates/torsten-monitor/` with 12 tests.
 - Minimal dependency footprint (ratatui + crossterm).
+
+---
+
+## ADR-009: Interactive TUI Configuration Editor (torsten-config)
+
+**Date:** 2026
+
+**Status:** Accepted
+
+### Context
+
+Torsten's JSON configuration file has ~30 fields across four groups (network, genesis files, P2P parameters, tracing). SPOs often misconfigure these fields — using wrong types, out-of-range values, or incorrect genesis file paths. The `configuration.md` documentation helps, but there is no tooling to validate a file interactively before starting the node.
+
+Additionally, SPOs running Torsten for the first time must read documentation to construct an initial config file from scratch.
+
+### Decision
+
+Ship a `torsten-config` binary providing both non-interactive subcommands (`init`, `validate`, `get`, `set`) and a full-screen interactive editor (`edit`). The interactive editor uses ratatui for the terminal UI.
+
+### Rationale
+
+- The `validate` subcommand catches errors before the node starts, eliminating a class of startup failures.
+- The `init` wizard reduces the time-to-first-working-node for new SPOs.
+- The `edit` TUI provides contextual hints alongside each field, surfacing documentation that would otherwise require consulting separate pages.
+- The `get`/`set` subcommands are scriptable, enabling automated configuration management in deployment scripts.
+- Using ratatui (already a workspace dependency via torsten-monitor) keeps the added dependency footprint minimal.
+
+### Trade-offs
+
+- The TUI adds ~3,981 lines to the workspace.
+- Maintaining field documentation inside torsten-config creates a second source of truth alongside the mdBook docs. Mitigated by generating tuning hints from a shared data structure used by both the TUI and the docs generator.
+- The interactive editor only supports the Torsten configuration format, not arbitrary Cardano node configs (different key casing, different field set).
+
+### Consequences
+
+- SPOs can create, edit, and validate configuration files without consulting external documentation.
+- `torsten-config validate` can be added to deployment pipelines and startup scripts as a pre-flight check.
+- The `torsten-config edit` diff view reduces the chance of accidental misconfiguration during live edits.
+- Implemented as `crates/torsten-config/` with subcommands: `init`, `edit`, `validate`, `get`, `set`.
+
+---
+
+## ADR-010: Full-Duplex N2N Connections with TxSubmission2 Responder
+
+**Date:** 2026
+
+**Status:** Accepted
+
+### Context
+
+Cardano's N2N protocol is full-duplex: each peer in a connection simultaneously acts as both a client (requesting blocks and headers) and a server (accepting transactions submitted by the remote peer). Earlier versions of Torsten's network layer only ran mini-protocols in one direction per connection, which prevented downstream peers from submitting transactions to Torsten.
+
+### Decision
+
+Implement `DuplexPeerConnection`, which runs both the outbound mini-protocol stack (ChainSync client, BlockFetch client, KeepAlive client) and the inbound mini-protocol stack (ChainSync server, BlockFetch server, TxSubmission2 responder) on every established N2N connection.
+
+### Rationale
+
+- Cardano-node expects both sides of a connection to be active — a node that does not respond to TxSubmission2 requests will eventually be dropped by its peers.
+- TxSubmission2 is a pull-based protocol: the remote peer sends `MsgRequestTxIds`, and we respond with transaction IDs from our mempool. This is low-overhead.
+- Full-duplex operation is required for Torsten to function as a proper relay (accepting and forwarding transactions as well as blocks).
+
+### Consequences
+
+- Every established N2N connection now runs the full mini-protocol suite in both directions.
+- Transactions submitted by connected peers are admitted to the local mempool after Phase-1 validation.
+- The network layer is more complex but now interoperates correctly with cardano-node 10.x.
+
+---
+
+## ADR-011: Mempool Input-Conflict Checking and TTL Sweep
+
+**Date:** 2026
+
+**Status:** Accepted
+
+### Context
+
+The mempool admitted transactions without checking whether their inputs were already spent by a transaction already in the mempool. This allowed two transactions spending the same UTxO to coexist in the mempool, which would cause one of them to be rejected during block construction. Additionally, transactions with expired TTLs were never removed until the mempool was cleared at epoch boundaries.
+
+### Decision
+
+Add two mechanisms to `torsten-mempool`:
+
+1. **Input-conflict checking** at admission time: before inserting a transaction, check that none of its inputs are already consumed by a transaction currently in the mempool. Reject with `InputConflict` if a conflict is found.
+
+2. **TTL sweep** (`sweep_expired()`): periodically called by the node with the current slot number, removes all transactions whose TTL (validity interval upper bound) has passed.
+
+### Rationale
+
+- Input-conflict checking is a correctness requirement: the Haskell node performs this check at admission.
+- Without conflict checking, a transaction can only be rejected during block forging (when the duplicate spend is detected), wasting mempool space and forging time.
+- TTL sweep prevents the mempool from accumulating stale transactions after periods of low activity or chain rollbacks.
+- The implementation uses a secondary index (`HashSet<TxInput>`) tracking all inputs currently consumed by mempool transactions, keeping the admission check O(inputs_per_tx) rather than O(mempool_size).
+
+### Consequences
+
+- The mempool now rejects conflicting inputs at submission time with a clear error.
+- Expired transactions are removed proactively, keeping the mempool clean.
+- The secondary input index adds ~40 bytes per mempool transaction in additional memory usage.
