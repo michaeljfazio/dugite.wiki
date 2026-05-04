@@ -1,26 +1,27 @@
 # Architecture Decision Records
 
-This page documents significant architectural decisions made during Torsten's development. Each ADR captures the context, decision, and rationale for choices that have lasting impact on the codebase.
+This page documents significant architectural decisions made during Dugite's development. Each ADR captures the context, decision, and rationale for choices that have lasting impact on the codebase.
 
 ## Index
 
 | ADR | Title | Status |
 |-----|-------|--------|
-| [ADR-001](#adr-001-replace-cardano-lsm-with-torsten-lsm) | Replace cardano-lsm with torsten-lsm (custom LSM engine with WAL) | Accepted |
+| [ADR-001](#adr-001-adopt-cardano-lsm-for-the-on-disk-utxo-store) | Adopt cardano-lsm for the on-disk UTxO store | Accepted |
 | [ADR-002](#adr-002-deferred-rupd-timing) | Deferred RUPD timing (rewards applied 1 epoch later matching Haskell) | Accepted |
 | [ADR-003](#adr-003-plutus-validationtagmismatch-tolerance) | Plutus ValidationTagMismatch tolerance | Accepted |
 | [ADR-004](#adr-004-64kb-page-size-for-sstable) | 64KB page size for SSTable | Accepted |
 | [ADR-005](#adr-005-cli-tool-mirrors-haskell-cardano-cli-interface) | CLI Tool Mirrors Haskell cardano-cli Interface | Accepted |
 | [ADR-006](#adr-006-configurable-storage-profiles-based-on-system-resource-breakpoints) | Configurable Storage Profiles Based on System Resource Breakpoints | Accepted |
 | [ADR-007](#adr-007-prometheus-healthstatus-endpoint-for-operational-monitoring) | Prometheus Health/Status Endpoint for Operational Monitoring | Accepted |
-| [ADR-008](#adr-008-terminal-monitoring-dashboard-torsten-monitor) | Terminal Monitoring Dashboard (torsten-monitor) | Accepted |
-| [ADR-009](#adr-009-interactive-tui-configuration-editor-torsten-config) | Interactive TUI Configuration Editor (torsten-config) | Accepted |
+| [ADR-008](#adr-008-terminal-monitoring-dashboard-dugite-monitor) | Terminal Monitoring Dashboard (dugite-monitor) | Accepted |
+| [ADR-009](#adr-009-interactive-tui-configuration-editor-dugite-config) | Interactive TUI Configuration Editor (dugite-config) | Accepted |
 | [ADR-010](#adr-010-full-duplex-n2n-connections-with-txsubmission2-responder) | Full-Duplex N2N Connections with TxSubmission2 Responder | Accepted |
 | [ADR-011](#adr-011-mempool-input-conflict-checking-and-ttl-sweep) | Mempool Input-Conflict Checking and TTL Sweep | Accepted |
+| [ADR-012](#adr-012-connection-keying-and-listener-strategy-for-block-diffusion) | Connection keying and listener strategy for block diffusion | Accepted |
 
 ---
 
-## ADR-001: Replace cardano-lsm with torsten-lsm
+## ADR-001: Adopt cardano-lsm for the on-disk UTxO store
 
 **Date:** 2025
 
@@ -28,27 +29,17 @@ This page documents significant architectural decisions made during Torsten's de
 
 ### Context
 
-The on-disk UTxO store originally used `cardano-lsm`, an external LSM-tree library. As the project matured, several limitations became apparent:
-
-- No write-ahead log (WAL), making crash recovery unreliable. A crash during compaction or flush could leave the store in an inconsistent state.
-- Limited control over compaction strategy and I/O scheduling for Cardano's specific access patterns (heavy point lookups during tx validation, large batch inserts during block application).
-- Difficulty tuning bloom filter sizing and cache behavior for Cardano's UTxO distribution.
+Dugite needs a persistent UTxO store with predictable point-lookup latency (every transaction validation hits the store), high write throughput during sync, and crash-safe semantics. Cardano's UTxO-HD design was originally specified against an LSM-tree backend.
 
 ### Decision
 
-Replace `cardano-lsm` with `torsten-lsm`, a custom LSM-tree engine built specifically for Torsten. The new engine includes:
-
-- **Write-Ahead Log (WAL)** for crash-safe writes. All mutations are journaled before being applied to the memtable.
-- **Tiered compaction** tuned for Cardano workloads (write-heavy during sync, read-heavy at tip).
-- **Bloom filters** sized for the expected UTxO set cardinality (~15M entries on mainnet).
-- **Memory-mapped SSTable reads** for efficient point lookups without extra copies.
-- Optional **io_uring** support on Linux for async I/O.
+Use `cardano-lsm` as the on-disk UTxO store. It is a pure-Rust LSM-tree engine with no system dependencies that supports an optional `io-uring` feature for async I/O on Linux.
 
 ### Consequences
 
-- Full control over the storage engine, enabling Cardano-specific optimizations.
-- WAL adds write amplification but provides crash safety guarantees.
-- The `torsten-lsm` crate is maintained in-tree, increasing maintenance burden but eliminating external dependency risk.
+- Pure-Rust storage layer — no system library dependencies, simplifying packaging.
+- LSM characteristics (write-optimized, bloom-filtered point lookups) match Cardano's access patterns.
+- `io-uring` opt-in keeps the default build portable while letting Linux operators tune for throughput.
 
 ---
 
@@ -92,13 +83,13 @@ Match the Haskell node's deferred RUPD timing exactly. Rewards are computed usin
 
 ### Context
 
-During mainnet/testnet sync, a small number of blocks contain transactions where Torsten's Plutus script evaluation produces marginally different ExUnit budgets compared to the Haskell node. The differences are on the order of ~0.04% CPU for complex PlutusV2 scripts, caused by minor divergence in the `uplc` evaluator (v1.1.21).
+During mainnet/testnet sync, a small number of blocks contain transactions where Dugite's Plutus script evaluation produces marginally different ExUnit budgets compared to the Haskell node. The differences are on the order of ~0.04% CPU for complex PlutusV2 scripts, caused by minor divergence in the `uplc` evaluator (v1.1.21).
 
 These transactions were accepted by the Haskell node and are part of the immutable chain. Rejecting them would halt sync.
 
 ### Decision
 
-Introduce a `ValidationTagMismatch` tolerance mode for blocks that are already part of the accepted chain (i.e., during sync, not for new block validation). When a block's `is_valid` tag indicates the transaction was accepted by consensus, Torsten trusts the on-chain consensus decision for marginal budget differences rather than rejecting the block.
+Introduce a `ValidationTagMismatch` tolerance mode for blocks that are already part of the accepted chain (i.e., during sync, not for new block validation). When a block's `is_valid` tag indicates the transaction was accepted by consensus, Dugite trusts the on-chain consensus decision for marginal budget differences rather than rejecting the block.
 
 Key constraints:
 
@@ -108,7 +99,7 @@ Key constraints:
 
 ### Consequences
 
-- Torsten can sync the full chain without stalling on marginal evaluator differences.
+- Dugite can sync the full chain without stalling on marginal evaluator differences.
 - New transactions submitted to the mempool are still validated strictly.
 - The root cause (uplc evaluator divergence) remains tracked for eventual resolution.
 
@@ -128,7 +119,7 @@ Standard LSM-tree implementations often use 4KB or 8KB pages, which would requir
 
 ### Decision
 
-Use a 64KB page size for SSTables in `torsten-lsm`. This provides:
+Use a 64KB page size for SSTables in `cardano-lsm`. This provides:
 
 - **Headroom** for the largest possible UTxO entries (16KB datum + address + value + script ref overhead fits comfortably).
 - **Efficient sequential I/O** — larger pages align well with modern SSD characteristics and OS readahead.
@@ -151,7 +142,7 @@ Use a 64KB page size for SSTables in `torsten-lsm`. This provides:
 
 ### Context
 
-Torsten needs a CLI for key generation, transaction building, queries, and governance. We could design our own CLI interface optimized for Rust idioms, or mirror cardano-cli exactly.
+Dugite needs a CLI for key generation, transaction building, queries, and governance. We could design our own CLI interface optimized for Rust idioms, or mirror cardano-cli exactly.
 
 ### Decision
 
@@ -162,7 +153,7 @@ Mirror cardano-cli's subcommand structure, argument names, and output formats as
 - SPO tooling ecosystem (Guild Operators CNTools, cncli, custom scripts) already targets cardano-cli.
 - Documentation and tutorials across the Cardano ecosystem reference cardano-cli commands.
 - Drop-in replacement reduces adoption friction to near zero.
-- Any deviation from the cardano-cli interface requires every downstream tool to add Torsten-specific logic.
+- Any deviation from the cardano-cli interface requires every downstream tool to add Dugite-specific logic.
 - The cost of mirroring is low (same subcommand dispatch, same argument names via clap).
 - Output format compatibility (JSON structure, field names) is critical for script parsing.
 
@@ -174,7 +165,7 @@ Mirror cardano-cli's subcommand structure, argument names, and output formats as
 
 ### Consequences
 
-- `torsten-cli` implements 33+ subcommands matching cardano-cli's interface.
+- `dugite-cli` implements 33+ subcommands matching cardano-cli's interface.
 - Downstream SPO tools and scripts work without modification.
 - Future cardano-cli changes must be tracked and mirrored to maintain compatibility.
 
@@ -188,7 +179,7 @@ Mirror cardano-cli's subcommand structure, argument names, and output formats as
 
 ### Context
 
-Torsten's LSM-tree UTxO store (torsten-lsm) has three primary tuning knobs that dramatically affect memory usage and performance: memtable size, block cache size, and bloom filter bits per key. SPOs run nodes on diverse hardware — from 4GB VPS instances to 32GB+ dedicated servers. Requiring manual tuning of these parameters creates a steep operational barrier.
+Dugite's LSM-tree UTxO store (cardano-lsm) has three primary tuning knobs that dramatically affect memory usage and performance: memtable size, block cache size, and bloom filter bits per key. SPOs run nodes on diverse hardware — from 4GB VPS instances to 32GB+ dedicated servers. Requiring manual tuning of these parameters creates a steep operational barrier.
 
 ### Decision
 
@@ -229,7 +220,7 @@ Ship predefined storage profiles (`--storage-profile`) mapped to common hardware
 - SPOs select a profile matching their hardware tier via a single CLI flag.
 - Sensible defaults eliminate the need for manual LSM tuning in the common case.
 - Individual parameter overrides remain available for operators who need fine-grained control.
-- Implemented in torsten-node via `--storage-profile` CLI flag with 4 tiers.
+- Implemented in dugite-node via `--storage-profile` CLI flag with 4 tiers.
 
 ---
 
@@ -252,8 +243,8 @@ Expose a Prometheus-compatible metrics endpoint on port 12798 (configurable via 
 - Prometheus is the de facto standard for infrastructure monitoring in the SPO community.
 - Existing Grafana dashboards for cardano-node can be adapted with minimal changes.
 - The `/metrics` endpoint doubles as a health check (HTTP 200 = node is responsive).
-- Metric names use `torsten_` prefix to avoid collision with cardano-node metrics when running both.
-- Tip age metric (`torsten_tip_age_seconds`) is the primary health signal: >120s suggests the node is falling behind.
+- Metric names use `dugite_` prefix to avoid collision with cardano-node metrics when running both.
+- Tip age metric (`dugite_tip_age_seconds`) is the primary health signal: >120s suggests the node is falling behind.
 
 ### Metrics Categories
 
@@ -269,13 +260,13 @@ Expose a Prometheus-compatible metrics endpoint on port 12798 (configurable via 
 
 ### Consequences
 
-- SPOs can plug Torsten into existing Prometheus/Grafana monitoring infrastructure with minimal effort.
-- The `torsten_` prefix means Torsten and cardano-node can run side-by-side without metric name conflicts.
+- SPOs can plug Dugite into existing Prometheus/Grafana monitoring infrastructure with minimal effort.
+- The `dugite_` prefix means Dugite and cardano-node can run side-by-side without metric name conflicts.
 - 28+ metrics are served on port 12798 by default.
 
 ---
 
-## ADR-008: Terminal Monitoring Dashboard (torsten-monitor)
+## ADR-008: Terminal Monitoring Dashboard (dugite-monitor)
 
 **Date:** 2026
 
@@ -287,7 +278,7 @@ While Prometheus+Grafana is the standard for production monitoring, many SPOs wa
 
 ### Decision
 
-Ship a standalone `torsten-monitor` binary that renders a real-time dashboard in the terminal by polling the node's Prometheus endpoint. The crate was originally named `torsten-tui` and was renamed to `torsten-monitor` to better reflect its purpose and to distinguish it from `torsten-config`, which is also TUI-based.
+Ship a standalone `dugite-monitor` binary that renders a real-time dashboard in the terminal by polling the node's Prometheus endpoint. The crate was originally named `dugite-tui` and was renamed to `dugite-monitor` to better reflect its purpose and to distinguish it from `dugite-config`, which is also TUI-based.
 
 ### Rationale
 
@@ -312,12 +303,12 @@ Polls `http://localhost:12798/metrics` every 2 seconds (configurable). Parses Pr
 ### Consequences
 
 - SPOs can monitor node health instantly over SSH without any external tooling.
-- Implemented as `crates/torsten-monitor/` with 12 tests.
+- Implemented as `crates/dugite-monitor/` with 12 tests.
 - Minimal dependency footprint (ratatui + crossterm).
 
 ---
 
-## ADR-009: Interactive TUI Configuration Editor (torsten-config)
+## ADR-009: Interactive TUI Configuration Editor (dugite-config)
 
 **Date:** 2026
 
@@ -325,13 +316,13 @@ Polls `http://localhost:12798/metrics` every 2 seconds (configurable). Parses Pr
 
 ### Context
 
-Torsten's JSON configuration file has ~30 fields across four groups (network, genesis files, P2P parameters, tracing). SPOs often misconfigure these fields — using wrong types, out-of-range values, or incorrect genesis file paths. The `configuration.md` documentation helps, but there is no tooling to validate a file interactively before starting the node.
+Dugite's JSON configuration file has ~30 fields across four groups (network, genesis files, P2P parameters, tracing). SPOs often misconfigure these fields — using wrong types, out-of-range values, or incorrect genesis file paths. The `configuration.md` documentation helps, but there is no tooling to validate a file interactively before starting the node.
 
-Additionally, SPOs running Torsten for the first time must read documentation to construct an initial config file from scratch.
+Additionally, SPOs running Dugite for the first time must read documentation to construct an initial config file from scratch.
 
 ### Decision
 
-Ship a `torsten-config` binary providing both non-interactive subcommands (`init`, `validate`, `get`, `set`) and a full-screen interactive editor (`edit`). The interactive editor uses ratatui for the terminal UI.
+Ship a `dugite-config` binary providing both non-interactive subcommands (`init`, `validate`, `get`, `set`) and a full-screen interactive editor (`edit`). The interactive editor uses ratatui for the terminal UI.
 
 ### Rationale
 
@@ -339,20 +330,20 @@ Ship a `torsten-config` binary providing both non-interactive subcommands (`init
 - The `init` wizard reduces the time-to-first-working-node for new SPOs.
 - The `edit` TUI provides contextual hints alongside each field, surfacing documentation that would otherwise require consulting separate pages.
 - The `get`/`set` subcommands are scriptable, enabling automated configuration management in deployment scripts.
-- Using ratatui (already a workspace dependency via torsten-monitor) keeps the added dependency footprint minimal.
+- Using ratatui (already a workspace dependency via dugite-monitor) keeps the added dependency footprint minimal.
 
 ### Trade-offs
 
 - The TUI adds ~3,981 lines to the workspace.
-- Maintaining field documentation inside torsten-config creates a second source of truth alongside the mdBook docs. Mitigated by generating tuning hints from a shared data structure used by both the TUI and the docs generator.
-- The interactive editor only supports the Torsten configuration format, not arbitrary Cardano node configs (different key casing, different field set).
+- Maintaining field documentation inside dugite-config creates a second source of truth alongside the mdBook docs. Mitigated by generating tuning hints from a shared data structure used by both the TUI and the docs generator.
+- The interactive editor only supports the Dugite configuration format, not arbitrary Cardano node configs (different key casing, different field set).
 
 ### Consequences
 
 - SPOs can create, edit, and validate configuration files without consulting external documentation.
-- `torsten-config validate` can be added to deployment pipelines and startup scripts as a pre-flight check.
-- The `torsten-config edit` diff view reduces the chance of accidental misconfiguration during live edits.
-- Implemented as `crates/torsten-config/` with subcommands: `init`, `edit`, `validate`, `get`, `set`.
+- `dugite-config validate` can be added to deployment pipelines and startup scripts as a pre-flight check.
+- The `dugite-config edit` diff view reduces the chance of accidental misconfiguration during live edits.
+- Implemented as `crates/dugite-config/` with subcommands: `init`, `edit`, `validate`, `get`, `set`.
 
 ---
 
@@ -364,7 +355,7 @@ Ship a `torsten-config` binary providing both non-interactive subcommands (`init
 
 ### Context
 
-Cardano's N2N protocol is full-duplex: each peer in a connection simultaneously acts as both a client (requesting blocks and headers) and a server (accepting transactions submitted by the remote peer). Earlier versions of Torsten's network layer only ran mini-protocols in one direction per connection, which prevented downstream peers from submitting transactions to Torsten.
+Cardano's N2N protocol is full-duplex: each peer in a connection simultaneously acts as both a client (requesting blocks and headers) and a server (accepting transactions submitted by the remote peer). Earlier versions of Dugite's network layer only ran mini-protocols in one direction per connection, which prevented downstream peers from submitting transactions to Dugite.
 
 ### Decision
 
@@ -374,7 +365,7 @@ Implement `DuplexPeerConnection`, which runs both the outbound mini-protocol sta
 
 - Cardano-node expects both sides of a connection to be active — a node that does not respond to TxSubmission2 requests will eventually be dropped by its peers.
 - TxSubmission2 is a pull-based protocol: the remote peer sends `MsgRequestTxIds`, and we respond with transaction IDs from our mempool. This is low-overhead.
-- Full-duplex operation is required for Torsten to function as a proper relay (accepting and forwarding transactions as well as blocks).
+- Full-duplex operation is required for Dugite to function as a proper relay (accepting and forwarding transactions as well as blocks).
 
 ### Consequences
 
@@ -396,7 +387,7 @@ The mempool admitted transactions without checking whether their inputs were alr
 
 ### Decision
 
-Add two mechanisms to `torsten-mempool`:
+Add two mechanisms to `dugite-mempool`:
 
 1. **Input-conflict checking** at admission time: before inserting a transaction, check that none of its inputs are already consumed by a transaction currently in the mempool. Reject with `InputConflict` if a conflict is found.
 
@@ -414,3 +405,39 @@ Add two mechanisms to `torsten-mempool`:
 - The mempool now rejects conflicting inputs at submission time with a clear error.
 - Expired transactions are removed proactively, keeping the mempool clean.
 - The secondary input index adds ~40 bytes per mempool transaction in additional memory usage.
+
+---
+
+## ADR-012: Connection keying and listener strategy for block diffusion
+
+**Date:** 2026-04-29
+
+**Status:** Accepted
+
+### Context
+
+Block diffusion between a block producer (BP) and its relay was failing on co-located / loopback topologies. The root cause was a combination of three issues in the network layer:
+
+1. **Single-PeerId connection keying** collided when two peers established connections in both directions simultaneously. The N2N protocol explicitly permits simultaneous open; the `Ouroboros` connection-manager spec dictates that one of the two TCP connections must be selected as the "winner" and the other gracefully shed.
+2. There was no handling for the simultaneous-open `Overwritten` outcome from the connection-manager state machine, so racing connections clobbered each other in the connection table without informing higher layers.
+3. The listener socket did not set `SO_REUSEPORT`, meaning a BP and relay running on the same host could not both bind to the canonical Cardano port for inbound traffic.
+
+The combined effect was that block announcements emitted by the BP were dropped before reaching the relay's BlockFetch server, even though both nodes reported "connected" peer state.
+
+### Decision
+
+- Key the connection table on the full `ConnectionId` tuple (local addr, remote addr, role) rather than on `PeerId` alone. This naturally distinguishes the two connections of a simultaneous-open pair.
+- Implement the `Overwritten` outcome path in the connection-manager state machine: when the duplicate connection is shed, propagate a state change to the duplex peer-connection task so that the surviving direction continues serving mini-protocols without dropping the peer.
+- Set `SO_REUSEPORT` on the listening socket, allowing co-located BP+relay topologies (and standard restart-without-drain operations) to bind without `EADDRINUSE`.
+
+### Rationale
+
+- Cardano's N2N protocol explicitly requires simultaneous-open semantics; dropping either connection silently is non-conformant and breaks block diffusion under realistic operational conditions (BP+relay pairs, restart races).
+- `ConnectionId` tuple keying matches the way the Haskell `network-mux` library distinguishes connections internally.
+- `SO_REUSEPORT` is the standard portable mechanism for the bind-during-restart and co-located-peer cases SPOs actually run.
+
+### Consequences
+
+- Block announcements diffuse correctly from BP to relay on loopback and across restart races. Verified end-to-end on a loopback BP+relay pair on 2026-04-29 (`PromotedToHotRemote` + `InboundIdleSt Duplex`).
+- The connection table is slightly larger (each simultaneous-open pair occupies two entries until one is shed), but the lifetime is bounded by the shed.
+- Restart-without-drain operations work without `EADDRINUSE` failures.

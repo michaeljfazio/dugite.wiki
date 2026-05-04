@@ -61,7 +61,7 @@ Benchmark results across versions and environments. All results are from release
 
 ## Storage Profiles
 
-The `--storage-profile` flag selects a preset tuning configuration for the torsten-lsm UTxO store:
+The `--storage-profile` flag selects a preset tuning configuration for the cardano-lsm UTxO store:
 
 | Profile | Target RAM | Memtable | Block Cache | Approx. RSS |
 |---------|-----------|----------|-------------|-------------|
@@ -75,6 +75,6 @@ Bloom filter false positive rate is 1% at 10 bits/key across all profiles.
 ## Detailed Benchmark Results
 
 Full Criterion benchmark results (HTML reports + raw data) are published at:
-[michaeljfazio.github.io/torsten/reference/benchmarks.html](https://michaeljfazio.github.io/torsten/reference/benchmarks.html)
+[michaeljfazio.github.io/dugite/reference/benchmarks.html](https://michaeljfazio.github.io/dugite/reference/benchmarks.html)
 
 Baseline result files are tracked in `benches/results/` in the repository.

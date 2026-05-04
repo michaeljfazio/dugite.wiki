@@ -1,26 +1,28 @@
-# Torsten Developer Wiki
+# Dugite Developer Wiki
 
-Welcome to the Torsten developer wiki — a knowledge base for developers and stake pool operators.
+Welcome to the Dugite developer wiki — a knowledge base for developers and stake pool operators.
 
-**Torsten** is a Cardano node implementation in Rust, aiming for 100% compatibility with [cardano-node](https://github.com/IntersectMBO/cardano-node).
+**Dugite** is a Cardano node implementation in Rust, aiming for 100% compatibility with [cardano-node](https://github.com/IntersectMBO/cardano-node).
 
 | Resource | Link |
 |----------|------|
-| Repository | [github.com/michaeljfazio/torsten](https://github.com/michaeljfazio/torsten) |
-| Documentation | [michaeljfazio.github.io/torsten](https://michaeljfazio.github.io/torsten/) |
-| Discussions | [GitHub Discussions](https://github.com/michaeljfazio/torsten/discussions) |
-| Issues | [GitHub Issues](https://github.com/michaeljfazio/torsten/issues) |
-| Releases | [GitHub Releases](https://github.com/michaeljfazio/torsten/releases) |
+| Repository | [github.com/michaeljfazio/dugite](https://github.com/michaeljfazio/dugite) |
+| Documentation | [michaeljfazio.github.io/dugite](https://michaeljfazio.github.io/dugite/) |
+| Discussions | [GitHub Discussions](https://github.com/michaeljfazio/dugite/discussions) |
+| Issues | [GitHub Issues](https://github.com/michaeljfazio/dugite/issues) |
+| Releases | [GitHub Releases](https://github.com/michaeljfazio/dugite/releases) |
 
-## Current Status (v0.4.5-alpha)
+## Current Status (May 2026)
 
 - **Preview testnet**: Synced to tip, running as Sandstone Pool [SAND] (pool ID: `6954ec11cf7097a693721104139b96c54e7f3e2a8f9e7577630f7856`)
+- **Block forging verified on-chain (2026-05-04)**: a dugite-forged block was accepted by a cardano-node 10.6.2 relay (no header errors). It was orphaned by a slot-battle, not by any defect on dugite's side.
 - **Mainnet**: Full sync verified (13.16M blocks, all 7 eras, 11.16M UTxOs)
-- **Architecture**: 14 crates, 1,850+ tests
-- **N2N/N2C**: Full duplex connections, all 39 LocalStateQuery tags, V14/V15 N2N, V16-V22 N2C
-- **Plutus**: 6 new validation rules added (Vote/Propose redeemers, datum witnesses, treasury Phase-1, script_data_hash, block ExUnits, ref script limit)
-- **New tools**: `torsten-monitor` (terminal dashboard), `torsten-config` (interactive TUI config editor)
-- **Soak testing**: Automated restart cycles, transaction submission, Koios cross-validation via `scripts/soak-test.sh`
+- **Architecture**: 14-crate Cargo workspace
+- **Wire format**: pallas 1.0.0-alpha.5
+- **N2N/N2C**: Full-duplex connections, all 39 LocalStateQuery tags, V14/V15 N2N, V16-V22 N2C
+- **Block diffusion**: ConnectionId tuple keying + Overwritten simultaneous-open + SO_REUSEPORT listener; verified loopback BP+relay 2026-04-29
+- **Tooling**: `dugite-monitor` (terminal dashboard), `dugite-config` (interactive TUI config editor), `dugite-cli` (38+ cardano-cli compatible subcommands)
+- **Soak testing**: Automated restart cycles, transaction submission, Koios cross-validation via `scripts/soak-test.sh`. Sandstone σ ≈ 0.0000247 (~0.1 blocks/epoch) — long observation windows are required for confidence in sustained block production.
 
 ## Wiki Pages
 

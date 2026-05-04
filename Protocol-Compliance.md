@@ -1,6 +1,8 @@
 # Protocol Compliance
 
-Current status of Cardano protocol compliance across all feature areas. Last updated: 2026-03-20.
+Current status of Cardano protocol compliance across all feature areas. Last updated: 2026-05-04.
+
+Wire format: pallas 1.0.0-alpha.5. Note that pallas 28-byte hashes (DRep keys, pool voter keys, required signers) must be padded to 32 bytes — `Hash<32>::from()` must not be called directly on a 28-byte hash.
 
 ## Validation Status
 
@@ -76,10 +78,12 @@ Current status of Cardano protocol compliance across all feature areas. Last upd
 | Full-duplex N2N connections (DuplexPeerConnection) | Yes |
 | TxSubmission2 responder on all N2N connections | Yes |
 | All 39 LocalStateQuery tags | Yes |
-| Pipelined ChainSync (depth 150) | Yes |
+| Pipelined ChainSync (depth 300, configurable) | Yes |
 | Multi-peer BlockFetch (4 fetchers) | Yes |
 | Peer sharing (outbound-only) | Yes |
-| Block relay to downstream peers | Yes |
+| Block relay to downstream peers (ConnectionId tuple keying, simultaneous-open Overwritten, SO_REUSEPORT) | Yes — verified loopback BP+relay 2026-04-29 |
+| Peer rollback isolation (MsgRollBackward does not regress global ledger) | Yes — fixed 2026-04-21 |
+| Fork switch to immutable-tip anchor | Yes — fixed 2026-04-22 |
 | Governor Connect: concurrency cap, dedup, circuit breaker | Yes |
 | cncli compatibility (all 8 commands) | Yes |
 
@@ -107,14 +111,15 @@ Current status of Cardano protocol compliance across all feature areas. Last upd
 | Block forging pipeline | Yes |
 | Forge ticker (pipeline_depth guard removed) | Yes |
 | Block announcement | Yes |
-| Live block forged on testnet | Pending — soak test ongoing |
+| Live block forged on testnet | Yes — verified on-chain 2026-05-04 (accepted by cardano-node 10.6.2 relay, orphaned by slot-battle) |
+| Sustained multi-block production | Soak testing — Sandstone σ ≈ 0.0000247, ~0.1 blocks/epoch |
 
 ## Tooling
 
 | Feature | Status |
 |---------|--------|
-| torsten-monitor terminal dashboard | Yes |
-| torsten-config interactive TUI editor | Yes |
+| dugite-monitor terminal dashboard | Yes |
+| dugite-config interactive TUI editor | Yes |
 | Prometheus metrics (28+ metrics, port 12798) | Yes |
 | Grafana dashboard (config/grafana-dashboard.json) | Yes |
 | Soak test script (scripts/soak-test.sh) | Yes |

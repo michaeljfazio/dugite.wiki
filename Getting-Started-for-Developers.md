@@ -1,6 +1,6 @@
 # Getting Started for Developers
 
-This guide covers everything you need to start contributing to Torsten.
+This guide covers everything you need to start contributing to Dugite.
 
 ## Prerequisites
 
@@ -14,8 +14,8 @@ No system-level library dependencies are required. The storage layer is pure Rus
 ## Clone and Build
 
 ```bash
-git clone git@github.com:michaeljfazio/torsten.git
-cd torsten
+git clone git@github.com:michaeljfazio/dugite.git
+cd dugite
 
 # Build everything (debug)
 cargo build --all-targets
@@ -27,14 +27,17 @@ cargo build --release
 ## Run Tests
 
 ```bash
-# Run all tests
-cargo test --all
+# Run all tests (nextest — parallel, matches CI)
+cargo nextest run --workspace
 
 # Run tests for a single crate
-cargo test -p torsten-ledger
+cargo nextest run -p dugite-ledger
 
 # Run a single test by name
-cargo test -p torsten-ledger -- test_name
+cargo nextest run -p dugite-ledger -E 'test(test_name)'
+
+# Run doc tests (nextest doesn't support these yet)
+cargo test --doc
 ```
 
 ## Lint and Format
@@ -58,34 +61,32 @@ The project is a 14-crate Cargo workspace under `crates/`:
 
 | Crate | Purpose |
 |-------|---------|
-| `torsten-primitives` | Core types: hashes, blocks, transactions, addresses, values, protocol parameters (all eras Byron-Conway) |
-| `torsten-crypto` | Ed25519 keys, VRF (ECVRF-ED25519-SHA512-Elligator2), KES (Sum6Kes), text envelope format |
-| `torsten-serialization` | CBOR encoding/decoding via pallas |
-| `torsten-network` | Ouroboros mini-protocols (N2N/N2C), multiplexer, pipelined ChainSync client |
-| `torsten-consensus` | Ouroboros Praos, chain selection, epoch transitions, VRF leader check |
-| `torsten-ledger` | UTxO set (UTxO-HD), transaction validation (Phase-1/Phase-2), ledger state, certificates, rewards, governance |
-| `torsten-mempool` | Thread-safe transaction mempool with input-conflict checking and TTL sweep |
-| `torsten-storage` | ChainDB = ImmutableDB (append-only chunk files) + VolatileDB (in-memory HashMap) |
-| `torsten-lsm` | Custom LSM-tree storage engine with WAL for the on-disk UTxO store |
-| `torsten-node` | Main node binary: config, topology, pipelined sync, Mithril import, block forging |
-| `torsten-cli` | cardano-cli compatible CLI (38+ subcommands) |
-| `torsten-monitor` | Terminal monitoring dashboard (ratatui-based, polls Prometheus endpoint) |
-| `torsten-config` | Interactive TUI configuration editor (3,981 LOC): tree navigation, inline editing, type validation, search/filter, diff view, init/validate/get/set subcommands |
-| `torsten-integration-tests` | Integration test suite |
-| `tests/conformance` | Protocol conformance tests |
-| `tests/golden` | Golden test suite |
+| `dugite-primitives` | Core types: hashes, blocks, transactions, addresses, values, protocol parameters (all eras Byron-Conway) |
+| `dugite-crypto` | Ed25519 keys, VRF (ECVRF-ED25519-SHA512-Elligator2), KES (Sum6Kes), text envelope format |
+| `dugite-serialization` | CBOR encoding/decoding via pallas |
+| `dugite-network` | Ouroboros mini-protocols (N2N/N2C), multiplexer, pipelined ChainSync client |
+| `dugite-consensus` | Ouroboros Praos, chain selection, epoch transitions, VRF leader check |
+| `dugite-ledger` | UTxO set (UTxO-HD), transaction validation (Phase-1/Phase-2), ledger state, certificates, rewards, governance |
+| `dugite-mempool` | Thread-safe transaction mempool with input-conflict checking and TTL sweep |
+| `dugite-storage` | ChainDB = ImmutableDB (append-only chunk files) + VolatileDB (in-memory HashMap). On-disk UTxO set is backed by `cardano-lsm` (pure-Rust, optional `io-uring` on Linux) |
+| `dugite-node` | Main node binary: config, topology, pipelined sync, Mithril import, block forging |
+| `dugite-cli` | cardano-cli compatible CLI (38+ subcommands) |
+| `dugite-monitor` | Terminal monitoring dashboard (ratatui-based, polls Prometheus endpoint) |
+| `dugite-config` | Interactive TUI configuration editor: tree navigation, inline editing, type validation, search/filter, diff view, init/validate/get/set subcommands |
+
+Plus integration test suites under `tests/conformance` (protocol conformance) and `tests/golden` (golden tests).
 
 ## Key Files to Read First
 
 If you are new to the codebase, start with these files to build understanding:
 
 1. **`CLAUDE.md`** (repo root) — Architecture overview, build commands, key patterns
-2. **`crates/torsten-node/src/main.rs`** — Entry point, node startup and sync loop
-3. **`crates/torsten-ledger/src/lib.rs`** — Ledger state and block application
-4. **`crates/torsten-storage/src/chain_db.rs`** — ChainDB (ImmutableDB + VolatileDB)
-5. **`crates/torsten-network/src/lib.rs`** — Network protocol multiplexer
-6. **`crates/torsten-consensus/src/lib.rs`** — Consensus engine and epoch transitions
-7. **`crates/torsten-primitives/src/lib.rs`** — Core type definitions
+2. **`crates/dugite-node/src/main.rs`** — Entry point, node startup and sync loop
+3. **`crates/dugite-ledger/src/lib.rs`** — Ledger state and block application
+4. **`crates/dugite-storage/src/chain_db.rs`** — ChainDB (ImmutableDB + VolatileDB)
+5. **`crates/dugite-network/src/lib.rs`** — Network protocol multiplexer
+6. **`crates/dugite-consensus/src/lib.rs`** — Consensus engine and epoch transitions
+7. **`crates/dugite-primitives/src/lib.rs`** — Core type definitions
 
 ## Running on Preview Testnet
 
@@ -96,12 +97,12 @@ The fastest way to get a running node is to use the preview testnet with Mithril
 cargo build --release
 
 # Step 2: Import Mithril snapshot (preview, network-magic=2)
-./target/release/torsten-node mithril-import \
+./target/release/dugite-node mithril-import \
   --network-magic 2 \
   --database-path ./db-preview
 
 # Step 3: Run the node
-./target/release/torsten-node run \
+./target/release/dugite-node run \
   --config config/preview-config.json \
   --topology config/preview-topology.json \
   --database-path ./db-preview \
@@ -115,7 +116,7 @@ Prometheus metrics are available at `http://localhost:12798/metrics`.
 
 ## Development Workflow
 
-Torsten follows an iterative development approach:
+Dugite follows an iterative development approach:
 
 1. **Assess** — Evaluate the current state of the codebase and identify the highest-impact gap or bug to address next
 2. **Implement** — Build the next feature or fix, keeping changes focused and reviewable
@@ -136,7 +137,7 @@ Torsten follows an iterative development approach:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `TORSTEN_PIPELINE_DEPTH` | 150 | ChainSync pipeline depth |
+| `DUGITE_PIPELINE_DEPTH` | 300 | ChainSync pipeline depth |
 | `RUST_LOG` | `info` | Log level (trace, debug, info, warn, error) |
 
 ## Further Reading
@@ -145,4 +146,4 @@ Torsten follows an iterative development approach:
 - [Protocol Compliance](Protocol-Compliance) — Current feature compliance status
 - [Performance Baselines](Performance-Baselines) — Measured performance numbers
 - [Known Issues](Known-Issues) — Current bugs and limitations
-- [Published Documentation](https://michaeljfazio.github.io/torsten/) — mdBook documentation
+- [Published Documentation](https://michaeljfazio.github.io/dugite/) — mdBook documentation

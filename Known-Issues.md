@@ -1,6 +1,6 @@
 # Known Issues
 
-Current known issues in Torsten, with status and workarounds where available. Last updated: 2026-03-20.
+Current known issues in Dugite, with status and workarounds where available. Last updated: 2026-05-04.
 
 ## Active Issues
 
@@ -25,16 +25,37 @@ Performance evaluation of blake2b_simd vs the current blake2b implementation on 
 
 Two low-severity dependency vulnerabilities flagged by Dependabot. They do not affect runtime security.
 
-### Live Block Production Not Yet Verified
+### Sustained Block Production Confidence
 
-**Severity:** Medium (feature gap)
-**Status:** In progress — soak test ongoing on preview testnet (Sandstone Pool [SAND])
+**Severity:** Low (statistical observation gap)
+**Status:** Soak testing ongoing — Sandstone Pool [SAND] on preview testnet
 
-The block production pipeline is implemented and all components have been validated individually (VRF, KES, opcert, forge). However, no block has yet been observed as forged by Torsten on a live network. The pool is registered with delegation on preview testnet; verification is pending the next epoch in which the pool is elected slot leader.
+A dugite-forged block was accepted by a cardano-node 10.6.2 relay on 2026-05-04 (verified on-chain, no header errors). The block was orphaned by a slot-battle, which is expected behaviour and not a defect. Sandstone's stake share is σ ≈ 0.0000247 (~0.1 blocks/epoch), so building statistical confidence in sustained block production requires hundreds of hours of observation. Tracked but no longer a known defect.
 
 ---
 
 ## Resolved Issues
+
+### Block Forging End-to-End (Verified 2026-05-04)
+
+OpCert signature failure fixed and verified on-chain: a dugite-forged block was accepted by a cardano-node 10.6.2 relay (no header errors). Orphaned by slot-battle, not by any dugite defect. Block production pipeline (VRF, KES, opcert, forge, announce) is end-to-end functional on a live network.
+
+### Block Diffusion Failure (Fixed 2026-04-29)
+
+Block announcements between BP and relay were dropped on simultaneous-open / loopback topologies. Fixed via:
+- ConnectionId tuple keying (replacing single-PeerId keying that collided on simultaneous open)
+- "Overwritten" handling for simultaneous-open races
+- SO_REUSEPORT on the listener
+
+Verified end-to-end on a loopback BP+relay pair: `PromotedToHotRemote` + `InboundIdleSt Duplex` observed.
+
+### Immutable-Tip Anchor Switch (Fixed 2026-04-22)
+
+`switch_chain` now accepts a fork whose ancestry terminates at the immutable tip. Fixes a long stall when a fork landed below VolatileDB.
+
+### Peer Rollback Cascade (Fixed 2026-04-21)
+
+`MsgRollBackward` no longer regresses the global ledger; only `TriggeredFork` does. Prevents a single peer's rollback from cascading into a global ledger reset.
 
 ### Phase-1 Validation Divergence (Fixed 2026-03-20)
 
