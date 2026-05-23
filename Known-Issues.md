@@ -1,6 +1,6 @@
 # Known Issues
 
-Current known issues in Dugite, with status and workarounds where available. Last updated: 2026-05-04.
+Current known issues in Dugite, with status and workarounds where available. Last updated: 2026-05-23.
 
 ## Active Issues
 
@@ -95,7 +95,7 @@ Reference script language scan was gated behind an all-or-nothing guard that onl
 
 ### Plutus V1/V2 Success Criteria (Fixed post v0.3.0-alpha)
 
-uplc's `failed()` required `Bool(true)` or `Unit` for all versions. Haskell accepts ANY non-error result for V1/V2. Scripts returning `Data` values were incorrectly rejected. Upstream PR: https://github.com/aiken-lang/aiken/pull/1283
+`dugite-uplc`'s `failed()` required `Bool(true)` or `Unit` for all versions. Haskell accepts ANY non-error result for V1/V2. Scripts returning `Data` values were incorrectly rejected. Fixed in-house in `dugite-uplc`.
 
 ### Byron EBB Handling (Fixed in v0.2.0-alpha)
 

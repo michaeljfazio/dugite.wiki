@@ -1,8 +1,8 @@
 # Protocol Compliance
 
-Current status of Cardano protocol compliance across all feature areas. Last updated: 2026-05-04.
+Current status of Cardano protocol compliance across all feature areas. Last updated: 2026-05-23.
 
-Wire format: pallas 1.0.0-alpha.5. Note that pallas 28-byte hashes (DRep keys, pool voter keys, required signers) must be padded to 32 bytes — `Hash<32>::from()` must not be called directly on a 28-byte hash.
+Wire format: in-house multi-era CBOR (dugite-serialization + dugite-uplc). Note that 28-byte hashes (DRep keys, pool voter keys, required signers) must be padded to 32 bytes via `Hash28::to_hash32_padded()` — `Hash<32>::from()` must not be called directly on a 28-byte hash.
 
 ## Validation Status
 

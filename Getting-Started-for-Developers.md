@@ -57,18 +57,20 @@ cargo fmt --all
 
 ## Workspace Structure
 
-The project is a 14-crate Cargo workspace under `crates/`:
+The project is a 15-crate Cargo workspace under `crates/`:
 
 | Crate | Purpose |
 |-------|---------|
 | `dugite-primitives` | Core types: hashes, blocks, transactions, addresses, values, protocol parameters (all eras Byron-Conway) |
 | `dugite-crypto` | Ed25519 keys, VRF (ECVRF-ED25519-SHA512-Elligator2), KES (Sum6Kes), text envelope format |
-| `dugite-serialization` | CBOR encoding/decoding via pallas |
+| `dugite-serialization` | In-house multi-era CBOR encoder/decoder (minicbor-based) |
+| `dugite-uplc` | In-house UPLC CEK machine — 100% conformant; used by `dugite-ledger` for Phase-2 Plutus evaluation |
 | `dugite-network` | Ouroboros mini-protocols (N2N/N2C), multiplexer, pipelined ChainSync client |
 | `dugite-consensus` | Ouroboros Praos, chain selection, epoch transitions, VRF leader check |
 | `dugite-ledger` | UTxO set (UTxO-HD), transaction validation (Phase-1/Phase-2), ledger state, certificates, rewards, governance |
 | `dugite-mempool` | Thread-safe transaction mempool with input-conflict checking and TTL sweep |
-| `dugite-storage` | ChainDB = ImmutableDB (append-only chunk files) + VolatileDB (in-memory HashMap). On-disk UTxO set is backed by `cardano-lsm` (pure-Rust, optional `io-uring` on Linux) |
+| `dugite-lsm` | Pure-Rust LSM-tree engine for the on-disk UTxO set; optional `io-uring` feature on Linux |
+| `dugite-storage` | ChainDB = ImmutableDB (append-only chunk files) + VolatileDB (in-memory HashMap). On-disk UTxO set is backed by `dugite-lsm` |
 | `dugite-node` | Main node binary: config, topology, pipelined sync, Mithril import, block forging |
 | `dugite-cli` | cardano-cli compatible CLI (38+ subcommands) |
 | `dugite-monitor` | Terminal monitoring dashboard (ratatui-based, polls Prometheus endpoint) |
@@ -103,8 +105,8 @@ cargo build --release
 
 # Step 3: Run the node
 ./target/release/dugite-node run \
-  --config config/preview-config.json \
-  --topology config/preview-topology.json \
+  --config config/preview/config.json \
+  --topology config/preview/topology.json \
   --database-path ./db-preview \
   --socket-path ./node.sock \
   --host-addr 0.0.0.0 --port 3001

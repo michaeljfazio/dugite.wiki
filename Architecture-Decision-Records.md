@@ -6,7 +6,7 @@ This page documents significant architectural decisions made during Dugite's dev
 
 | ADR | Title | Status |
 |-----|-------|--------|
-| [ADR-001](#adr-001-adopt-cardano-lsm-for-the-on-disk-utxo-store) | Adopt cardano-lsm for the on-disk UTxO store | Accepted |
+| [ADR-001](#adr-001-adopt-dugite-lsm-for-the-on-disk-utxo-store) | Adopt dugite-lsm for the on-disk UTxO store | Accepted |
 | [ADR-002](#adr-002-deferred-rupd-timing) | Deferred RUPD timing (rewards applied 1 epoch later matching Haskell) | Accepted |
 | [ADR-003](#adr-003-plutus-validationtagmismatch-tolerance) | Plutus ValidationTagMismatch tolerance | Accepted |
 | [ADR-004](#adr-004-64kb-page-size-for-sstable) | 64KB page size for SSTable | Accepted |
@@ -21,7 +21,7 @@ This page documents significant architectural decisions made during Dugite's dev
 
 ---
 
-## ADR-001: Adopt cardano-lsm for the on-disk UTxO store
+## ADR-001: Adopt dugite-lsm for the on-disk UTxO store
 
 **Date:** 2025
 
@@ -33,7 +33,7 @@ Dugite needs a persistent UTxO store with predictable point-lookup latency (ever
 
 ### Decision
 
-Use `cardano-lsm` as the on-disk UTxO store. It is a pure-Rust LSM-tree engine with no system dependencies that supports an optional `io-uring` feature for async I/O on Linux.
+Use `dugite-lsm` as the on-disk UTxO store. It is a pure-Rust LSM-tree engine with no system dependencies that supports an optional `io-uring` feature for async I/O on Linux.
 
 ### Consequences
 
@@ -83,9 +83,9 @@ Match the Haskell node's deferred RUPD timing exactly. Rewards are computed usin
 
 ### Context
 
-During mainnet/testnet sync, a small number of blocks contain transactions where Dugite's Plutus script evaluation produces marginally different ExUnit budgets compared to the Haskell node. The differences are on the order of ~0.04% CPU for complex PlutusV2 scripts, caused by minor divergence in the `uplc` evaluator (v1.1.21).
+During mainnet/testnet sync, a small number of historical blocks contain transactions where Dugite's Plutus script evaluation produces marginally different ExUnit budgets compared to the Haskell node for complex PlutusV2 scripts.
 
-These transactions were accepted by the Haskell node and are part of the immutable chain. Rejecting them would halt sync.
+These transactions were accepted by the Haskell node and are part of the immutable chain. Rejecting them would halt sync. Note: `dugite-uplc` (the in-house UPLC CEK machine) is now 100% conformant on the standard test vectors; the residual tolerance is retained for rare historical blocks that fall outside the test corpus.
 
 ### Decision
 
@@ -119,7 +119,7 @@ Standard LSM-tree implementations often use 4KB or 8KB pages, which would requir
 
 ### Decision
 
-Use a 64KB page size for SSTables in `cardano-lsm`. This provides:
+Use a 64KB page size for SSTables in `dugite-lsm`. This provides:
 
 - **Headroom** for the largest possible UTxO entries (16KB datum + address + value + script ref overhead fits comfortably).
 - **Efficient sequential I/O** — larger pages align well with modern SSD characteristics and OS readahead.
@@ -165,7 +165,7 @@ Mirror cardano-cli's subcommand structure, argument names, and output formats as
 
 ### Consequences
 
-- `dugite-cli` implements 33+ subcommands matching cardano-cli's interface.
+- `dugite-cli` implements 38+ subcommands matching cardano-cli's interface.
 - Downstream SPO tools and scripts work without modification.
 - Future cardano-cli changes must be tracked and mirrored to maintain compatibility.
 
@@ -179,7 +179,7 @@ Mirror cardano-cli's subcommand structure, argument names, and output formats as
 
 ### Context
 
-Dugite's LSM-tree UTxO store (cardano-lsm) has three primary tuning knobs that dramatically affect memory usage and performance: memtable size, block cache size, and bloom filter bits per key. SPOs run nodes on diverse hardware — from 4GB VPS instances to 32GB+ dedicated servers. Requiring manual tuning of these parameters creates a steep operational barrier.
+Dugite's LSM-tree UTxO store (dugite-lsm) has three primary tuning knobs that dramatically affect memory usage and performance: memtable size, block cache size, and bloom filter bits per key. SPOs run nodes on diverse hardware — from 4GB VPS instances to 32GB+ dedicated servers. Requiring manual tuning of these parameters creates a steep operational barrier.
 
 ### Decision
 

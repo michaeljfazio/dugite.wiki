@@ -61,7 +61,7 @@ Benchmark results across versions and environments. All results are from release
 
 ## Storage Profiles
 
-The `--storage-profile` flag selects a preset tuning configuration for the cardano-lsm UTxO store:
+The `--storage-profile` flag selects a preset tuning configuration for the dugite-lsm UTxO store:
 
 | Profile | Target RAM | Memtable | Block Cache | Approx. RSS |
 |---------|-----------|----------|-------------|-------------|
