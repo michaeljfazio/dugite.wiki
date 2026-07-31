@@ -18,6 +18,10 @@ This page documents significant architectural decisions made during Dugite's dev
 | [ADR-010](#adr-010-full-duplex-n2n-connections-with-txsubmission2-responder) | Full-Duplex N2N Connections with TxSubmission2 Responder | Accepted |
 | [ADR-011](#adr-011-mempool-input-conflict-checking-and-ttl-sweep) | Mempool Input-Conflict Checking and TTL Sweep | Accepted |
 | [ADR-012](#adr-012-connection-keying-and-listener-strategy-for-block-diffusion) | Connection keying and listener strategy for block diffusion | Accepted |
+| [ADR-013](#adr-013-on-disk-durability-and-database-directory-locking) | On-disk durability and database directory locking | Accepted |
+| [ADR-014](#adr-014-cbor-encoder-framing-must-match-cardano-ledger-binary-exactly) | CBOR encoder framing must match cardano-ledger-binary exactly | Accepted |
+| [ADR-015](#adr-015-hashes-are-computed-over-original-captured-bytes-never-re-encoded) | Hashes are computed over original captured bytes, never re-encoded | Accepted |
+| [ADR-016](#adr-016-pipelined-chainsync-with-single-peer-bulk-blockfetch) | Pipelined ChainSync with single-peer bulk BlockFetch | Accepted |
 
 ---
 
@@ -39,7 +43,15 @@ Use `dugite-lsm` as the on-disk UTxO store. It is a pure-Rust LSM-tree engine wi
 
 - Pure-Rust storage layer — no system library dependencies, simplifying packaging.
 - LSM characteristics (write-optimized, bloom-filtered point lookups) match Cardano's access patterns.
-- `io-uring` opt-in keeps the default build portable while letting Linux operators tune for throughput.
+
+**[WRONG, fixed]** This ADR previously claimed `dugite-lsm` itself has an
+optional `io-uring` feature for async I/O on Linux. It does not —
+`crates/dugite-lsm/Cargo.toml` defines only a `large-tests` feature. The
+`io-uring` feature (`dep:io-uring`, gated `cfg(target_os = "linux")`) belongs
+to **`dugite-storage`**, where it accelerates `ImmutableDB` chunk-file reads
+(see `crates/dugite-storage/Cargo.toml` and `chunk_reader.rs`) — an unrelated
+part of the storage stack from the UTxO-HD LSM tree. See ADR-013 for the
+`dugite-storage` durability work this feature sits alongside.
 
 ---
 
@@ -103,6 +115,26 @@ Key constraints:
 - New transactions submitted to the mempool are still validated strictly.
 - The root cause (uplc evaluator divergence) remains tracked for eventual resolution.
 
+**[VAGUE, clarified]** The mechanism is broader than "Plutus" alone. Current
+code (`crates/dugite-ledger/src/validation/mod.rs`,
+`crates/dugite-ledger/src/state/apply.rs`) distinguishes:
+- **On confirmed blocks (chain-following only)**: both Phase-2 divergence
+  polarities (`is_valid=true` + uplc-says-fail, and `is_valid=false` +
+  uplc-says-pass) are logged at WARN and the on-chain flag is trusted — the
+  tx was already applied per the on-chain `is_valid` tag in Step 8b, so
+  ledger state stays byte-exact regardless. A parallel carve-out also
+  tolerates Phase-1 divergences that are UTxO-gap-only
+  (`InputNotFound`/`CollateralNotFound`/value-not-conserved class) on
+  confirmed blocks.
+- **At admission (mempool/forging)**: `phase2_admission_error` enforces the
+  mismatch strictly and unconditionally — a tx that declares
+  `is_valid=false` but whose scripts actually pass is always rejected
+  (`IsValidTagMismatch`, the collateral-theft DoS vector), matching Haskell
+  `applyTx`.
+- **CollectErrors always reject** the block regardless of the `is_valid` tag
+  (mirrors Haskell — script collection happens before evaluation), independent
+  of this tolerance.
+
 ---
 
 ## ADR-004: 64KB Page Size for SSTable
@@ -165,7 +197,19 @@ Mirror cardano-cli's subcommand structure, argument names, and output formats as
 
 ### Consequences
 
-- `dugite-cli` implements 38+ subcommands matching cardano-cli's interface.
+- `dugite-cli` implements 90+ leaf subcommands (11 top-level command groups —
+  `address`, `byron`, `key`, `transaction`, `query`, `stake-address`,
+  `stake-pool`, `governance`, `node`, `genesis`, `text-view` — each with its
+  own subcommand enum, e.g. `query` alone has 22) matching cardano-cli's
+  interface. **[STALE, fixed]** this ADR previously said "38+"; the surface
+  has more than doubled since it was written. `TopCommand` additionally
+  provides era-prefix aliases (`conway`, `babbage`, `alonzo`, `mary`,
+  `allegra`, `shelley`, `latest`) that all route to the same flat handlers —
+  dugite is deliberately era-agnostic at the CLI surface and, per
+  `crates/dugite-cli/src/main.rs`, accepts both the era-prefixed and bare
+  forms as a strict superset of what cardano-cli 11 accepts (cardano-cli 11
+  requires the era prefix; dugite's leniency can never break a
+  cardano-cli-compatible script).
 - Downstream SPO tools and scripts work without modification.
 - Future cardano-cli changes must be tracked and mirrored to maintain compatibility.
 
@@ -185,14 +229,22 @@ Dugite's LSM-tree UTxO store (dugite-lsm) has three primary tuning knobs that dr
 
 Ship predefined storage profiles (`--storage-profile`) mapped to common hardware tiers, with individual parameter overrides available.
 
-**Profiles:**
+**Profiles** (values below verified against `crates/dugite-storage/src/config.rs::StorageProfile::to_config()` — **[WRONG, fixed]** the Block Cache and Approx. RSS columns in this ADR had drifted from the shipped values, and "Target System" is more precisely "target **free** RAM", not total physical RAM, per that module's doc comment):
 
-| Profile | Target System | Memtable | Block Cache | Approx. RSS | Recommended Use |
-|---------|--------------|----------|-------------|-------------|-----------------|
-| `ultra-memory` | 32GB+ | 2GB | 24GB | ~27GB | Maximum performance, block producers |
-| `high-memory` | 16GB (DEFAULT) | 1GB | 12GB | ~14GB | Balanced performance/cost |
-| `low-memory` | 8GB | 512MB | 5GB | ~6.5GB | Relay nodes on modest hardware |
-| `minimal` | 4GB | 256MB | 2GB | ~3GB | Minimum viable, testnets |
+| Profile | Target Free RAM | Memtable | Block Cache | Approx. LSM RSS | Approx. Total RSS | Recommended Use |
+|---------|--------------|----------|-------------|-------------|------|-----------------|
+| `ultra-memory` | ~32GB | 2GB | 16GB | ~18GB | ~24GB | Maximum performance, block producers |
+| `high-memory` | ~16GB (DEFAULT) | 1GB | 8GB | ~9GB | ~14GB | Balanced performance/cost |
+| `low-memory` | ~8GB | 512MB | 4GB | ~4.5GB | ~7GB | Relay nodes on modest hardware |
+| `minimal` | ~4GB | 256MB | 1.5GB | ~1.8GB | ~3GB | Minimum viable, testnets |
+
+The `StorageProfile` enum and its `to_config()` tier table live in
+`dugite-storage` (not `dugite-lsm`, which only owns the SSTable engine
+itself — see ADR-001/ADR-004); `dugite-node`'s `--storage-profile` flag
+(a plain `String`, parsed via `StorageProfile::from_str`) is the CLI
+surface over it. Each tier halves the previous tier's budget, leaving
+headroom for ledger state, OS page cache (which competes with the
+ImmutableDB mmap), and process overhead.
 
 ### Rationale
 
@@ -220,7 +272,7 @@ Ship predefined storage profiles (`--storage-profile`) mapped to common hardware
 - SPOs select a profile matching their hardware tier via a single CLI flag.
 - Sensible defaults eliminate the need for manual LSM tuning in the common case.
 - Individual parameter overrides remain available for operators who need fine-grained control.
-- Implemented in dugite-node via `--storage-profile` CLI flag with 4 tiers.
+- Implemented as `dugite_storage::StorageProfile` (4 tiers), exposed via dugite-node's `--storage-profile` CLI flag.
 
 ---
 
@@ -236,7 +288,7 @@ SPOs need to monitor node health for alerting (PagerDuty, Grafana, Nagios). Card
 
 ### Decision
 
-Expose a Prometheus-compatible metrics endpoint on port 12798 (configurable via `--metrics-port`) serving 28+ metrics covering blocks, sync progress, UTxOs, peers, mempool, governance, resources, and timing.
+Expose a Prometheus-compatible metrics endpoint on port 12798 (configurable via `--metrics-port`) serving metrics covering blocks, sync progress, UTxOs, peers, mempool, governance, resources, and timing.
 
 ### Rationale
 
@@ -262,7 +314,12 @@ Expose a Prometheus-compatible metrics endpoint on port 12798 (configurable via 
 
 - SPOs can plug Dugite into existing Prometheus/Grafana monitoring infrastructure with minimal effort.
 - The `dugite_` prefix means Dugite and cardano-node can run side-by-side without metric name conflicts.
-- 28+ metrics are served on port 12798 by default.
+- **[STALE, fixed]** This ADR originally said "28+ metrics"; `crates/dugite-node/src/metrics.rs`
+  (`NodeMetrics::to_prometheus`) currently emits 114 distinct `dugite_*` series
+  (132 fields on `NodeMetrics`, some internal/non-exported) — categories have grown to include
+  forge-race/forge-slot-battle counters, header-validation counters, per-band peer RTT
+  gauges, and BlockFetch fetcher-utilization counters (`dugite_blockfetch_busy_us_total`,
+  `dugite_blockfetch_send_blocked_us_total`) alongside the original chain/sync/UTxO/peer/mempool/governance set.
 
 ---
 
@@ -289,11 +346,29 @@ Ship a standalone `dugite-monitor` binary that renders a real-time dashboard in 
 - Block rate sparkline shows sync performance trend at a glance.
 - Keyboard-driven navigation (vim-style j/k, Tab, q) suits terminal operators.
 - Read-only — never modifies node state, safe to run on block producers.
-- Peer panel shows out/in/total connection counts, replacing the earlier misleading Uni/Bi/Duplex labels that were corrected to accurately reflect N2N connection directionality.
+- **[WRONG, fixed]** This ADR previously claimed the peer panel shows
+  out/in/total connection counts "replacing" Uni/Bi/Duplex labels. Current
+  code does the opposite: the dedicated **Connections** panel explicitly
+  surfaces P2P state including inbound/outbound and cold/warm/hot *and*
+  uni/bi/duplex counts (see `crates/dugite-monitor/src/main.rs` module doc
+  and `ui.rs`'s `"Connections"` panel), while a separate **Peers** panel
+  shows RTT bands (0-50/50-100/100-200/200+ ms) and min/avg/max RTT. The
+  "misleading Uni/Bi/Duplex" framing was a point-in-time fix note, not a
+  permanent design decision — the labels are back by design because they
+  are the correct N2N terminology once the underlying directionality bug
+  (see ADR-012) was fixed.
 
 ### Architecture
 
-Polls `http://localhost:12798/metrics` every 2 seconds (configurable). Parses Prometheus text exposition format. Renders 4-panel layout via ratatui: Chain Status, Peers, Performance, Governance.
+Polls `http://localhost:12798/metrics` every 1-2 seconds (configurable).
+Parses Prometheus text exposition format. **[STALE, fixed]** renders a
+5-panel layout via ratatui (up from the original 4): **Node** (role,
+network, version, era, uptime), **Chain** (epoch progress, block/slot/tip,
+density, forks, tx counts), **Connections** (P2P state, uni/bi/duplex),
+**Resources** (CPU/memory/RSS), **Peers** (RTT bands) — plus a
+**Governance** panel (DReps, pools, proposals, treasury, delegations) shown
+in the wide-mode layout. See `crates/dugite-monitor/src/main.rs` module doc
+and `layout.rs` for the current panel set.
 
 ### Trade-offs
 
@@ -303,7 +378,7 @@ Polls `http://localhost:12798/metrics` every 2 seconds (configurable). Parses Pr
 ### Consequences
 
 - SPOs can monitor node health instantly over SSH without any external tooling.
-- Implemented as `crates/dugite-monitor/` with 12 tests.
+- Implemented as `crates/dugite-monitor/` — **[STALE, fixed]** now 218 tests (was 12 at ADR time).
 - Minimal dependency footprint (ratatui + crossterm).
 
 ---
@@ -334,7 +409,7 @@ Ship a `dugite-config` binary providing both non-interactive subcommands (`init`
 
 ### Trade-offs
 
-- The TUI adds ~3,981 lines to the workspace.
+- **[STALE, fixed]** The TUI now totals ~7,900 lines in `crates/dugite-config/src/` (up from the ~3,981 lines at ADR time, with 143 tests).
 - Maintaining field documentation inside dugite-config creates a second source of truth alongside the mdBook docs. Mitigated by generating tuning hints from a shared data structure used by both the TUI and the docs generator.
 - The interactive editor only supports the Dugite configuration format, not arbitrary Cardano node configs (different key casing, different field set).
 
@@ -343,7 +418,7 @@ Ship a `dugite-config` binary providing both non-interactive subcommands (`init`
 - SPOs can create, edit, and validate configuration files without consulting external documentation.
 - `dugite-config validate` can be added to deployment pipelines and startup scripts as a pre-flight check.
 - The `dugite-config edit` diff view reduces the chance of accidental misconfiguration during live edits.
-- Implemented as `crates/dugite-config/` with subcommands: `init`, `edit`, `validate`, `get`, `set`.
+- Implemented as `crates/dugite-config/` with subcommands: `init`, `edit`, `validate`, `get`, `set`. `edit` now also supports invocation with no path — it auto-discovers running `dugite-node` processes on the local machine (via `sysinfo`/process scan) and either auto-attaches or presents a selector, using the discovered PID for Ctrl+R live-reload without a separate PID file.
 
 ---
 
@@ -359,7 +434,21 @@ Cardano's N2N protocol is full-duplex: each peer in a connection simultaneously 
 
 ### Decision
 
-Implement `DuplexPeerConnection`, which runs both the outbound mini-protocol stack (ChainSync client, BlockFetch client, KeepAlive client) and the inbound mini-protocol stack (ChainSync server, BlockFetch server, TxSubmission2 responder) on every established N2N connection.
+Run both the outbound mini-protocol stack (ChainSync client, BlockFetch client, TxSubmission2 client, KeepAlive client) and the inbound mini-protocol stack (ChainSync server, BlockFetch server, TxSubmission2 responder, KeepAlive server, PeerSharing responder) on every established N2N connection.
+
+**[STALE, fixed]** This ADR originally named a `DuplexPeerConnection` type as
+the implementing mechanism; no such type exists in the current codebase.
+The actual implementation is `PeerConnection`
+(`crates/dugite-node/src/node/peer_connection.rs`), which owns separate
+client/server mini-protocol channels and spawns the client tasks
+(`start_client_protocols`, protocol 2/3/4/8) and server tasks
+(`start_server_protocols`, protocol 2/3/4/8 responders + PeerSharing) as
+needed. Full-duplex connection state itself is tracked by a Haskell-aligned
+`ConnectionState` enum (`crates/dugite-network/src/connection/state.rs`)
+with a `DuplexConn` variant (doc comment: "Haskell: `DuplexState`") plus
+`OutboundDup`/`OutboundIdle`/`InboundIdle`/`InboundState`/`TerminatingConn`/`Closed`,
+mirroring `Ouroboros.Network`'s connection-manager state machine much more
+closely than a single "DuplexPeerConnection" struct name would suggest.
 
 ### Rationale
 
@@ -371,7 +460,7 @@ Implement `DuplexPeerConnection`, which runs both the outbound mini-protocol sta
 
 - Every established N2N connection now runs the full mini-protocol suite in both directions.
 - Transactions submitted by connected peers are admitted to the local mempool after Phase-1 validation.
-- The network layer is more complex but now interoperates correctly with cardano-node 10.x.
+- The network layer is more complex but now interoperates correctly with cardano-node (**[STALE, fixed]** target is now cardano-node 11.0.1+, not the 10.x this ADR originally referenced — see `CLAUDE.md` current focus).
 
 ---
 
@@ -441,3 +530,260 @@ The combined effect was that block announcements emitted by the BP were dropped 
 - Block announcements diffuse correctly from BP to relay on loopback and across restart races. Verified end-to-end on a loopback BP+relay pair on 2026-04-29 (`PromotedToHotRemote` + `InboundIdleSt Duplex`).
 - The connection table is slightly larger (each simultaneous-open pair occupies two entries until one is shed), but the lifetime is bounded by the shed.
 - Restart-without-drain operations work without `EADDRINUSE` failures.
+
+**Verified current:** `ConnectionId { local, remote }` (with an `Ord` that
+sorts remote-first matching Haskell's `ConnectionId`) and the `Overwritten`
+simultaneous-open handling both still live exactly as described, in
+`crates/dugite-node/src/node/connection_lifecycle.rs` (not in
+`dugite-network` — the connection table is a node-level orchestration
+concern, keyed to `PeerConnection` lifecycle). `SO_REUSEPORT` is set in
+`crates/dugite-network/src/bearer/tcp.rs`.
+
+---
+
+## ADR-013: On-disk durability and database directory locking
+
+**Date:** 2026-07-30
+
+**Status:** Accepted
+
+**[MISSING, added]** No prior ADR covered ChainDB durability guarantees or
+inter-process locking, despite this being one of the largest defect chains
+found in the project's history (#926-#929, triggered by a real preprod
+incident: a 38k-slot indexed hole plus a permanent all-peer sync wedge after
+a hard stop).
+
+### Context
+
+`ImmutableDB`'s active chunk's secondary index (block offsets within the
+chunk file) was memory-only until an explicit shutdown-time flush, so a hard
+stop (`SIGKILL`, power loss, OOM-kill) silently lost every index entry
+written since boot. Worse, `open()` silently *skipped* index-less chunks
+instead of rebuilding or erroring, and `tip.meta` could disagree with the
+actually-indexed chain with no reconciliation. Because ChainSync's
+`build_known_points` offered the (stale) ledger tip to peers first, and a
+now-fixed guard (#699) treated that offered point's mandatory initial
+rollback as suspicious, the combination could wedge every peer connection
+simultaneously — the node reported "connected" to peers while making zero
+sync progress. There was also no advisory lock on the DB directory: two
+`dugite-node` processes could open the same DB concurrently.
+
+### Decision
+
+1. **Per-append secondary index writes.** Index entries are written as each
+   block is appended (Haskell-style), not batched until shutdown.
+2. **Open-time reconciliation in BOTH open paths** (`crates/dugite-storage/src/immutable_db.rs`).
+   Previously only the read-only `open()` validated; `open_for_writing` (the
+   path the node actually uses) did not. Now both: the tail chunk gets full
+   CRC verification with truncate-to-verified-prefix on damage (recovering
+   the true end via a CRC scan over `0x82`-envelope candidates); an
+   index-less non-empty tail is quarantined as `.chunk.orphaned` rather than
+   silently skipped; damage found *below* the tail is a hard
+   `InconsistentChunk` error, never silently dropped.
+3. **`tip.meta` is trusted only when it agrees** with the (slot, hash) of the
+   last indexed entry; otherwise it is clamped to the indexed chain (with
+   `block_no` recovered by decoding the tip block) and rewritten (see
+   `immutable_db.rs` around the `#928` comment).
+4. **An `immutable/clean` marker file** (`CLEAN_MARKER = "clean"`), written
+   only on a clean shutdown flush and removed at `open_for_writing`, gates
+   whether the mmap `hash_index` can be reused on the next start — an
+   unclean stop forces a rebuild rather than trusting a possibly-stale index.
+5. **Exclusive advisory `flock` on `<db>/lock`** (`DbDirLock`,
+   `crates/dugite-storage/src/db_lock.rs`) taken in `ChainDB::open` —
+   equivalent to cardano-node's `withLockDB`. A second process opening the
+   same DB directory fails fast, naming the holder's pid, instead of
+   silently corrupting shared state.
+
+### Consequences
+
+- The DB is crash-safe against `SIGKILL`/power-loss: at worst, damage
+  self-quarantines (`.chunk.orphaned`) rather than being silently served or
+  silently discarded.
+- Tests that open one DB directory twice in the same process must
+  explicitly drop the first `ChainDB`/`DbDirLock` handle first.
+- Two new files appear in the DB directory: `lock` and `immutable/clean`.
+  `SNAPSHOT_VERSION` is unaffected — these are structural DB files, not
+  ledger snapshot format.
+- Startup now warns when ledger tip < immutable tip, surfacing exactly the
+  divergence class that caused the original incident.
+
+---
+
+## ADR-014: CBOR encoder framing must match cardano-ledger-binary exactly
+
+**Date:** 2026-07-31
+
+**Status:** Accepted
+
+**[MISSING, added]** New this release (v2.4.3); the underlying fixes
+(#930/#932/#938) span three releases and no ADR tied them together as one
+architectural rule.
+
+### Context
+
+Dugite's CBOR encoders were written ad hoc per call site. This produced the
+same class of bug three separate times: #930 found `encode_multi_asset` /
+`encode_mint` always emitted definite-length map headers, disagreeing with
+Haskell's `cardano-ledger-binary` `encodeMap` above 23 entries and causing a
+1-byte-too-small false `OutputValueTooLarge` rejection on a real preprod
+multi-asset transaction (324-entry asset map). #932 found the *same* bug
+independently reintroduced across withdrawals, the PV>=9 redeemers map form,
+voting-procedures (both levels), treasury-withdrawals, committee, MIR
+credentials, metadata maps, and the block aux-data segment — plus an
+unrelated but adjacent bug the audit caught: `encode_voter` emitted a
+32-byte StakePool credential where the CDDL wants `bstr(28)`, making
+synthetic SPO votes self-undecodable. #938 found `compute_body_size`
+(dugite-node's forge sizing), `encode_block`, and `compute_block_body_hash`
+each independently reimplementing block-body-segment framing, so a byte
+miscount in one wasn't caught by the other two agreeing.
+
+### Decision
+
+- Encode maps and arrays/lists/sets using cardano-ledger-binary's
+  `lengthThreshold = 23` rule: a definite-length header for `len <= 23`
+  items, an indefinite-length header (`0xbf…0xff` for maps, `0x9f…0xff` for
+  arrays/sets) above. Implemented **once** as shared
+  `encode_map_open`/`encode_map_close`/`encode_array_open` helpers in
+  `crates/dugite-serialization/src/cbor.rs`
+  (`ENCODE_MAP_DEFINITE_MAX` / `ENCODE_ARRAY_DEFINITE_MAX = 23`); every
+  encoder call site routes through them rather than hand-rolling a header.
+- **Pinned exception, do not "align":** `PlutusData::Map` and nested
+  `Metadatum::Map` are always definite-length in Haskell too — routing them
+  through the variable-length helpers would itself be the bug.
+- Each block-body segment (tx bodies, witness sets, invalid-tx indices,
+  aux-data) has exactly **one** shared encoder function
+  (`encode_tx_bodies_segment`, `encode_witness_sets_segment`,
+  `encode_invalid_indices_segment`, `encode_aux_data_segment` in
+  `crates/dugite-serialization/src/encode/block.rs`), used by
+  `encode_block`, `compute_block_body_hash`, *and* dugite-node's forge-time
+  `compute_body_size` — one source of truth instead of three independent
+  reimplementations.
+
+### Consequences
+
+- Eliminates an entire class of framing-only divergence (false Phase-1
+  rejects on large maps, self-undecodable synthetic votes, off-by-N forged
+  body-size declarations) by construction — a new call site literally cannot
+  reintroduce the bug because it must call the shared encoder.
+- Residual risk: any encoder not yet routed through the shared helpers can
+  still drift; #932's audit trail is the place to check before adding a new
+  Map/Array encoder site.
+
+---
+
+## ADR-015: Hashes are computed over original captured bytes, never re-encoded
+
+**Date:** 2026 (retroactive; the discipline predates this write-up)
+
+**Status:** Accepted
+
+**[MISSING, added]** This has been an implicit, load-bearing convention
+since early in the project (ADR-003 alludes to it in one line about UTxO
+output CBOR) but was never stated as its own decision, despite being the
+root cause of multiple historical hash-mismatch bugs.
+
+### Context
+
+Cardano's hashes that cover CBOR-encoded structures — `Transaction.hash`,
+datum hashes, script hashes, block-body-segment hashes — are defined over
+the **exact bytes as they appeared on the wire**, not over a semantic
+re-encoding of the decoded Rust value. A decoder that parses bytes into a
+struct and then re-serializes that struct to compute a hash will silently
+produce the wrong hash whenever the original bytes used a non-canonical (but
+still valid) CBOR form: indefinite- vs definite-length collections,
+differing map key order from older or foreign encoders, etc. Multiple past
+dugite bugs (datum/script hash mismatches, `ScriptDataHash` mismatches)
+traced back to exactly this: hashing a re-encoded value instead of the
+original span.
+
+### Decision
+
+Capture the original byte span at decode time via `KeepRaw::parse_with`
+(`crates/dugite-serialization/src/decode/`) and hash those captured bytes
+directly — never re-derive them by re-encoding the parsed value.
+`Transaction.hash = blake2b_256(raw_body_cbor)` is set during
+deserialization from the `KeepRaw`-captured span, not recomputed from the
+decoded `TransactionBody`. The same discipline applies to datum hashes and
+script hashes, both hashed over their original `MemoBytes` span. The single
+sanctioned exception is UTxO output CBOR when no raw bytes exist (e.g.
+synthetically constructed outputs with no wire origin) — those must be
+re-encoded, and that re-encoding must exactly reproduce Haskell's canonical
+form (indefinite-length inline datum, legacy vs. post-Alonzo output shape
+detection) since there is no original span to fall back on.
+
+### Consequences
+
+- Hash computation is a decode-time side channel, not a re-derivation — this
+  is the only way to stay byte-exact against Haskell across encoder
+  differences (older/foreign wallets, non-canonical-but-valid wire bytes
+  Haskell still accepts).
+- This is why ADR-014's shared block-body-segment encoders matter beyond
+  wire correctness: `compute_block_body_hash` and the wire-encoding path
+  share the *same* segment-encoder function, so the hash and the bytes it
+  claims to cover can never diverge by construction.
+- Load-bearing in: mempool tx-hash dedup/identity, ChainSync/BlockFetch
+  block identity, Alonzo+ script/datum witnessing, block body hash.
+
+---
+
+## ADR-016: Pipelined ChainSync with single-peer bulk BlockFetch
+
+**Date:** 2026 (retroactive; validated across multiple sync-performance investigations)
+
+**Status:** Accepted
+
+**[MISSING, added]** No prior ADR covered ChainSync pipelining or
+BlockFetch peer-fan-out strategy, and the single-peer bulk-fetch decision in
+particular has previously only lived as an internal finding ("multi-peer
+fetch is a validated negative"), at risk of being reintroduced as a
+"performance improvement" by someone who hasn't seen that measurement.
+
+### Context
+
+Two related but separate throughput questions come up in any sync-pipeline
+design: (1) how many ChainSync header requests should be in flight at once,
+and (2) should BlockFetch pull blocks from multiple peers concurrently
+during bulk sync to parallelize the download. Naive intuition says
+multi-peer fetch should be strictly faster. It was implemented and measured,
+and found to be the opposite: ~40% *slower* than single-peer — a validated
+negative, not an unfinished TODO.
+
+### Decision
+
+- **ChainSync** runs an in-house pipelined state machine
+  (`crates/dugite-node/src/node/sync.rs`), bursting up to
+  `DUGITE_PIPELINE_DEPTH` (default 300, env-overridable) `MsgRequestNext`
+  frames before waiting, refilling at ~67% (`low_mark = high_mark * 2 / 3`).
+  Depth is bounded by both the configured `high_mark` AND the currently-known
+  block gap to the peer's tip (`pipeline_target_depth`, #910), so depth
+  collapses to 1 at the tip — matching Haskell's `pipelineDecisionLowHighMark`
+  exactly, which is what makes drain-before-`MsgDone` on demotion complete
+  in milliseconds instead of stalling indefinitely.
+- **Bulk BlockFetch is deliberately single-peer.** Only one active fetch
+  slot pulls blocks during bulk sync
+  (`bfcMaxConcurrencyBulkSync=1`, matching Haskell's own default — see the
+  comment in `crates/dugite-network/src/bearer/tcp.rs`). Multi-peer
+  concurrent block fetch was built and measured; it was slower, not faster.
+  Once ledger-apply throughput is no longer the bottleneck, the real ceiling
+  is single-TCP-stream bandwidth-delay-product (public relays sit at
+  250-500ms RTT; the OS default receive window caps one stream at roughly
+  1-3 MB/s) — addressed by tuning `SO_RCVBUF`/`SO_SNDBUF` toward the OS hard
+  cap (`DUGITE_TCP_BUFFER_BYTES`), not by adding concurrent peers. The peer
+  governor explicitly excludes the active fetcher from demotion
+  (`crates/dugite-network/src/peer/governor.rs`,
+  `crates/dugite-network/src/peer/selection.rs`) so the single fetch slot is
+  never yanked out from under an in-progress bulk sync.
+
+### Consequences
+
+- Sync throughput is governed by header-pipeline depth and TCP window
+  tuning, not by peer fan-out; reintroducing multi-peer concurrent block
+  fetch as a "speedup" should not happen without repeating the measurement
+  that falsified it the first time.
+- "4 concurrent block fetchers", used informally elsewhere, refers to
+  independent range-fetch slots within a *single* active peer's sliding
+  window, not 4 concurrent peers — do not conflate the two.
+- References: `crates/dugite-node/src/node/sync.rs` (pipeline),
+  `crates/dugite-network/src/bearer/tcp.rs` (TCP buffer tuning + the
+  single-fetcher rationale comment), `crates/dugite-network/src/peer/governor.rs` /
+  `peer/selection.rs` (active-fetcher exclusion from demotion).

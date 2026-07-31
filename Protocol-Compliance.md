@@ -5,15 +5,17 @@ This page catalogues dugite's compatibility with the Cardano protocol at the lev
 - The mdBook [Conformance Test Suite](https://michaeljfazio.github.io/dugite/reference/conformance.html) page describes the upstream test corpus that verifies wire-format and evaluation fidelity.
 - The wiki [Known Issues](Known-Issues) page tracks open gaps and follow-ups.
 
-Everything documented here is verified against the cardano-node 11.0.x reference at the current network protocol version.
+The features below are implemented and covered by the workspace test suite; the strength of evidence varies per claim, noted inline where it matters. Target is byte-exact compatibility with cardano-node 11.0.1 on preview (PV11) and preprod.
 
 ## Overview
 
-Dugite targets feature-level parity with `cardano-node` at the current network protocol version (PV11 on preview as of this writing), backed by byte-exact wire-format compatibility via an in-house multi-era CBOR decoder. Parity is demonstrated by:
+Dugite targets feature-level parity with `cardano-node` at the current network protocol version (PV11 on preview as of this writing), backed by byte-exact wire-format compatibility via an in-house multi-era CBOR decoder. Parity is demonstrated by three distinct kinds of evidence, which don't all carry the same weight:
 
-- the upstream conformance test corpus (see the mdBook conformance page);
-- per-epoch ledger-state cross-validation against `cardano-cli debug log-epoch-state` from a synced cardano-node;
-- continuous soak testing on the local devnet and on the public preview / preprod testnets, including block production as Sandstone Pool [SAND].
+- **Upstream conformance corpus** — replays real IntersectMBO fixtures (see the mdBook conformance page) offline, no live network involved. Strongest evidence for wire-format and evaluation fidelity, weakest for end-to-end behavior.
+- **Release QA (`devnet-validate`)** — a local, isolated 3-node devnet (dugite-bp + dugite-relay + a real cardano-node relay), run before every release. This is where round-trip block production, tx-zoo transaction coverage, and cardano-cli/dugite-cli LSQ parity get exercised. It is **not** the public network — see the per-release reports in `reports/devnet-validate/` (e.g. `v2.4.2.json`, 558 canonical blocks across 3 rounds) for what was actually covered on a given release.
+- **Public testnet soak** — separately, dugite runs as Sandstone Pool `[SAND]` on the public preview and preprod testnets, including live block production. This is ongoing and ad hoc, not a per-release gate; see [Known Issues](Known-Issues) for its current confidence caveats.
+
+Per-epoch ledger-state cross-validation against `cardano-cli debug log-epoch-state` from a synced cardano-node is used when investigating a specific reward/pot divergence, not as a standing regression gate.
 
 ## Supported protocol versions
 
@@ -30,8 +32,17 @@ Dugite targets feature-level parity with `cardano-node` at the current network p
 | 9 | Conway | full |
 | 10 | Conway (intra-era) | full |
 | 11 | Conway (preview) | full |
+| 12 | Dijkstra | experimental, unreleased |
 
 Preview is at PV11 today and requires cardano-node 11.0.1+ peers.
+
+Dijkstra (PV12) support exists in the codebase — the `Era` enum and
+serialization paths handle it — but it is gated behind the
+`experimental_hard_forks_enabled` config flag (default `false`) because no
+public Cardano network has activated it yet. It should be treated as
+in-progress, not a compliance claim: `cardano-ledger`'s own Dijkstra CDDL is
+still moving (see issue #936's history for a wire-shape change caught this
+way), so dugite tracks it rather than commits to byte-exactness on it.
 
 ## Eras
 
@@ -118,8 +129,10 @@ In-house multi-era CBOR decoder (`dugite-serialization`). Strict by default:
 
 - Ouroboros mini-protocols — ChainSync, BlockFetch, TxSubmission2, KeepAlive
 - N2N protocol versions V14 / V15
-- N2C protocol versions V16 through V22
-- All 39 LocalStateQuery query tags
+- N2C protocol versions V16 through V23
+- All 40 LocalStateQuery query tags (tags 0-39, verified against
+  `handle_shelley_query` in `crates/dugite-node/src/node/n2c_query/mod.rs`
+  — includes tag 39, `GetDRepDelegations`, added for V23)
 - Full-duplex N2N connections (`DuplexPeerConnection`)
 - TxSubmission2 responder on every N2N connection
 - Pipelined ChainSync — default depth 300, configurable via `DUGITE_PIPELINE_DEPTH`
@@ -132,6 +145,12 @@ In-house multi-era CBOR decoder (`dugite-serialization`). Strict by default:
 - Peer rollback isolation — `MsgRollBackward` does not regress the global ledger
 - Fork switch to immutable-tip anchor
 - Governor — concurrency cap, dedup, circuit breaker
+- N2C server support for the third-party `cncli` tool: dugite-node exposes
+  the specific LocalStateQuery responses `cncli` depends on (for example
+  `DebugNewEpochState`, tag 12, for `cncli snapshot`'s per-credential mark
+  snapshot). This is a node-side wire-compatibility property, not a
+  `dugite-cli` subcommand — `cncli` is a separate external binary that talks
+  N2C directly to whichever node it's pointed at.
 
 ## CLI
 
@@ -143,7 +162,6 @@ In-house multi-era CBOR decoder (`dugite-serialization`). Strict by default:
 - `transaction calculate-min-required-utxo`
 - `query slot-number`
 - `query kes-period-info`
-- cncli compatibility — all 8 commands
 
 ## Block production
 
@@ -157,7 +175,9 @@ In-house multi-era CBOR decoder (`dugite-serialization`). Strict by default:
 
 - `dugite-monitor` — ratatui terminal dashboard, real-time metrics polled from Prometheus
 - `dugite-config` — interactive TUI configuration editor with tree navigation, inline editing, type validation, and diff view
-- Prometheus metrics — 28+ metrics, default port 12798
+- Prometheus metrics — 110+ metrics (114 distinct `dugite_*` series
+  registered in `crates/dugite-node/src/metrics.rs` at time of writing),
+  default port 12798
 - Grafana dashboard (`config/grafana-dashboard.json`)
 - Koios cross-validation
 

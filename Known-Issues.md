@@ -1,114 +1,106 @@
 # Known Issues
 
-Current known issues in Dugite, with status and workarounds where available. Last updated: 2026-05-23.
+Last verified: 2026-08-01, against `gh issue list --state open` on
+`michaeljfazio/dugite`.
 
-## Active Issues
+## Current status: zero open issues
 
-### #83 — Extract Tests from state/mod.rs
+The issue tracker has **no open issues** right now. Nine issues were closed
+across the v2.4.3 work: six serialization/CLI correctness issues from the
+Haskell-alignment sweep (2026-07-31), and three found the next day while
+cross-checking the documentation against the code (2026-08-01). They're
+summarized below for context; treat this page as "nothing known to be broken
+today," not as a guarantee of no bugs. If you find one, please open an issue.
 
-**Severity:** Low (code quality)
-**Status:** Open
+## Recently resolved (v2.4.3, closed 2026-07-31)
 
-`state/mod.rs` contains ~7,840 lines of inline tests. Should be extracted to a separate `tests.rs` file for navigation and compile time improvements.
+Six issues, all `serialization`/`cli` scope, found in the same audit pass:
 
-### #76 — Evaluate blake2b_simd Performance on x86_64
+- **#938** — array/list/set CBOR encoders now follow `cardano-ledger-binary`'s
+  `variableListLenEncoding` (definite length for <=23 items, indefinite above)
+  — previously definite everywhere. This is the same rule the #930/#932 fixes
+  applied to CBOR maps, extended to the array/set half of the encoder.
+- **#939** — Conway witness-set keys 0/1/2/3/6/7 now carry the CBOR tag-258
+  set marker (`encodeWithSetTag`, PV>=9), confirmed against a real Conway
+  block.
+- **#940** — Conway certificates and `proposal_procedures` are an OSet, not a
+  Set: dugite was **sorting** certificates, which reorders them — and
+  certificate order is semantically load-bearing in the Haskell encoding, so
+  the sort was a correctness bug, not a normalization. Proposals now also
+  carry the tag-258 marker.
+- **#937** — nested indefinite-length metadatum now decodes (Haskell's
+  decoder is liberal and accepts both definite and indefinite forms; dugite's
+  peek-based gate was rejecting one of them).
+- **#936** — Dijkstra's (the experimental, unreleased next era)
+  `sub_transactions` field is an OMap encoded as a bare value array in
+  `cardano-ledger` master, not the keyed map dugite was emitting.
+- **#935** — cardano-cli surface-parity backlog: flag aliases, output
+  formats, era-prefix strictness, and CBOR-envelope-unwrap siblings of the
+  #934 fix.
 
-**Severity:** Low (performance investigation)
-**Status:** Open
+Full detail on any of these: `gh issue view <n>`.
 
-Performance evaluation of blake2b_simd vs the current blake2b implementation on x86_64 hardware. No correctness impact.
+## Also resolved (v2.4.3, closed 2026-08-01)
 
-### Dependabot: 2 Low-Severity Vulnerabilities
+Three defects found by cross-checking the docs against the code — all the same
+shape: something that looks wired up and is not.
 
-**Severity:** Low
-**Status:** Tracked
+- **#941** — the effective metrics port was resolved by two different pieces of
+  code that disagreed. `--help` advertised 12798, the binary used 12796, and
+  `config.rs`'s test module carried its own mirror of the rule that both
+  defaulted to 12798 *and* omitted the `TurnOnLogMetrics=false` branch — so the
+  tests passed while validating a rule the binary does not implement. There is
+  now one `resolve_metrics_port`, and the default is **12796** (deliberately
+  off cardano-node's 12798, since the two are routinely co-located).
+- **#942** — `--log-retention-days` parsed, appeared in `--help`, and deleted
+  nothing: `cleanup_old_logs` was `#[cfg(test)]` (absent from release builds
+  entirely) and the `start_log_cleanup_task` its docs referenced did not exist.
+  A long-running node with `--log-output file` grew its log directory without
+  bound. Now wired up, with tests that drive the spawned task end-to-end.
+- **#943** — `BlockFetchLogicTask` was spawned in production but no peer was
+  ever registered with it, so it ticked over an empty set forever. It was the
+  implementation that *looked* like the Haskell-parity design, which is how the
+  architecture docs came to describe a multi-peer fetch pool dugite does not
+  have. Deleted; the live path is
+  `ConnectionLifecycleManager::make_blockfetch_task` (single contested fetcher,
+  matching Haskell's `bfcMaxConcurrencyBulkSync = 1`).
 
-Two low-severity dependency vulnerabilities flagged by Dependabot. They do not affect runtime security.
+## Known limitations (working as intended)
 
-### Sustained Block Production Confidence
+These are architectural constraints or open-ended measurement gaps, not
+bugs — kept here because they shape what to expect, not because they're
+tracked as defects.
 
-**Severity:** Low (statistical observation gap)
-**Status:** Soak testing ongoing — Sandstone Pool [SAND] on preview testnet
+### Sustained block-production statistical confidence
 
-A dugite-forged block was accepted by a cardano-node 10.6.2 relay on 2026-05-04 (verified on-chain, no header errors). The block was orphaned by a slot-battle, which is expected behaviour and not a defect. Sandstone's stake share is σ ≈ 0.0000247 (~0.1 blocks/epoch), so building statistical confidence in sustained block production requires hundreds of hours of observation. Tracked but no longer a known defect.
+Dugite forges blocks on preview and preprod as Sandstone Pool `[SAND]`
+(pool IDs: preview `6954ec11cf7097a693721104139b96c54e7f3e2a8f9e7577630f7856`,
+preprod `pool1uju7fuqzv...nh0ch`). A dugite-forged block was accepted
+on-chain by a cardano-node relay as early as 2026-05-04, and the pipeline
+(VRF leader check, KES signing, opcert, forge, announce) has been
+end-to-end functional since. Sandstone's stake share on these test networks
+is small, so building high statistical confidence that block production
+stays correct over many epochs — as opposed to having been observed correct
+for a handful of blocks — requires a long observation window. Soak testing
+is ongoing; this is a confidence-building activity, not a known defect.
 
----
+### Dependency advisories
 
-## Resolved Issues
+All Dependabot alerts against this repository are currently `fixed` or
+`dismissed` — none are open. Two `curve25519-dalek` timing-variability
+advisories were dismissed (issue #901, closed 2026-07-28): the fix would
+require moving off a wire-pinned VRF/KES crypto stack, so the residual risk
+was accepted rather than left open indefinitely. If you're auditing
+dependencies, re-run `gh api repos/:owner/:repo/dependabot/alerts` rather
+than trusting this snapshot, since new advisories land continuously.
 
-### Block Forging End-to-End (Verified 2026-05-04)
+### UPLC conformance corpus coverage
 
-OpCert signature failure fixed and verified on-chain: a dugite-forged block was accepted by a cardano-node 10.6.2 relay (no header errors). Orphaned by slot-battle, not by any dugite defect. Block production pipeline (VRF, KES, opcert, forge, announce) is end-to-end functional on a live network.
-
-### Block Diffusion Failure (Fixed 2026-04-29)
-
-Block announcements between BP and relay were dropped on simultaneous-open / loopback topologies. Fixed via:
-- ConnectionId tuple keying (replacing single-PeerId keying that collided on simultaneous open)
-- "Overwritten" handling for simultaneous-open races
-- SO_REUSEPORT on the listener
-
-Verified end-to-end on a loopback BP+relay pair: `PromotedToHotRemote` + `InboundIdleSt Duplex` observed.
-
-### Immutable-Tip Anchor Switch (Fixed 2026-04-22)
-
-`switch_chain` now accepts a fork whose ancestry terminates at the immutable tip. Fixes a long stall when a fork landed below VolatileDB.
-
-### Peer Rollback Cascade (Fixed 2026-04-21)
-
-`MsgRollBackward` no longer regresses the global ledger; only `TriggeredFork` does. Prevents a single peer's rollback from cascading into a global ledger reset.
-
-### Phase-1 Validation Divergence (Fixed 2026-03-20)
-
-Transaction outputs were conditionally inserted depending on the `is_valid` flag even for blocks already confirmed on-chain. The fix ensures outputs are always inserted for confirmed blocks, matching the Haskell ledger rule.
-
-### VRF Epoch Nonce for Cross-Epoch Batches (Fixed 2026-03-20)
-
-Epoch nonce was not computed per-block during batch sync across epoch boundaries, causing nonce divergence when a batch spanned multiple epochs. Fixed by computing the nonce contribution on each block individually during batch application.
-
-### Fork Recovery: 3-Peer Threshold Before Origin Reset (Fixed 2026-03-20)
-
-A single-peer disagreement could trigger an Origin reset, causing unnecessary full replays. The fix requires 3 peers to agree that the local chain is unknown before resetting to Origin.
-
-### Treasury 2.16x Divergence (Fixed 2026-03-20)
-
-RUPD timing was incorrect: reward update was computed before epoch rotation but applied after, causing treasury to accumulate incorrectly (observed as 2.16x inflation vs expected values). Fixed by computing the reward update after epoch rotation and applying it immediately.
-
-### Forge Ticker Pipeline Guard Removed (Fixed 2026-03-20)
-
-The forge ticker was gated behind a `pipeline_depth` check that prevented forge attempts when the node was in sync mode with a full pipeline. Removed the guard so the forge ticker fires correctly when at tip.
-
-### N2C Transaction Submission (Fixed 2026-03-20)
-
-LocalTxSubmission responses were not wrapped in CBOR tag 24 as required by the wire format spec. Additionally, rejection reasons were not decoded correctly. Both issues are resolved.
-
-### #80 — Plutus Budget Swap (Fixed in v0.3.0-alpha)
-
-`eval_phase_two_raw` was called with `(mem, steps)` instead of `(steps, mem)`, giving scripts a 714x CPU undercount (14M instead of 10B). Root cause: argument field order mismatch.
-
-### #81 — FeeTooSmall Off-by-One (Fixed in v0.3.0-alpha)
-
-Haskell's `toCBORForSizeComputation` uses a 3-element array (omitting `is_valid`), but we used the full 4-element CBOR size. The 1-byte difference = 44 lovelace overcounting.
-
-### #82 — ScriptDataHash Reference Scripts (Fixed in v0.3.0-alpha)
-
-Reference script language scan was gated behind an all-or-nothing guard that only fired when NO languages were detected. Mixed V1 witness + V2 reference script transactions failed.
-
-### Plutus V1/V2 Success Criteria (Fixed post v0.3.0-alpha)
-
-`dugite-uplc`'s `failed()` required `Bool(true)` or `Unit` for all versions. Haskell accepts ANY non-error result for V1/V2. Scripts returning `Data` values were incorrectly rejected. Fixed in-house in `dugite-uplc`.
-
-### Byron EBB Handling (Fixed in v0.2.0-alpha)
-
-Epoch Boundary Blocks silently discarded by ChainSync. Fixed with three-layer EBB hash tracking.
-
-### PageOverflow for Large UTxO Values (Fixed in v0.2.0-alpha)
-
-SSTable pages couldn't handle entries >4088 bytes. Fixed with jumbo pages and 64KB default page size.
-
-### Stale Peer Detection on Mainnet (Fixed in v0.2.0-alpha)
-
-`current_wall_clock_slot()` didn't account for Byron era 20-second slots.
-
-### Architecture Review Issues #84-#93 (All Fixed)
-
-10 of 11 findings from the 2026-03-16 architectural review resolved: tempfile gating, mutex poisoning, BigInt overflow, module visibility, SAFETY comments, doc comments, dead code, serde_json deps, SPO voting fallback warning.
+The upstream Plutus conformance suite (999 cases, tracked in
+`crates/dugite-uplc/tests/conformance_skip.txt`) passes 100% with an empty
+skip list. The corpus itself is generated against a single semantics variant
+(PlutusV3 / "van Rossem", no per-protocol-version parameterization), so a
+100% pass rate demonstrates CEK-machine and builtin correctness but cannot,
+by construction, catch a protocol-version gating bug or a flat-encoding
+wire-ID bug specific to an older language version. See
+[Protocol Compliance](Protocol-Compliance) for how this is covered elsewhere.
